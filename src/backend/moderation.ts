@@ -1,11 +1,11 @@
 import { BackendClient } from "./client";
-import { Report, Restriction } from "./types";
+import { Report } from "./types";
 
 export interface CreateRestrictionRequest {
   userId: string;
-  kind: "ban" | "mute" | "clan_mute";
-  scope?: "global" | "clan";
-  scopeId?: string;
+  scope: "global" | "clan";
+  clanId?: string;
+  sanctions: RestrictionViewWire["sanctions"];
   reason?: string;
   durationMinutes?: number;
 }
@@ -129,15 +129,13 @@ export function buildModerationApi(client: BackendClient) {
         per_page: params?.perPage,
       }),
 
-    // NOTE: no `createRestriction` wrapper — the backend `RestrictionCreate`
-    // takes a nested `sanctions` object (models/moderation.rs), not the flat
-    // shape the old wrapper sent (it would 400). Restrictions are created via
-    // the report-resolve path (`resolveReport({ createRestriction: true })`).
+    createRestriction: (body: CreateRestrictionRequest) =>
+      client.post<RestrictionViewWire>("/restrictions", body),
 
-    getRestriction: (id: string) => client.get<Restriction>(`/restrictions/${encodeURIComponent(id)}`),
+    getRestriction: (id: string) => client.get<RestrictionViewWire>(`/restrictions/${encodeURIComponent(id)}`),
 
-    updateRestriction: (id: string, body: Partial<CreateRestrictionRequest>) =>
-      client.patch<Restriction>(`/restrictions/${encodeURIComponent(id)}`, body),
+    updateRestriction: (id: string, body: Partial<Pick<CreateRestrictionRequest, "durationMinutes" | "reason" | "sanctions">>) =>
+      client.patch<RestrictionViewWire>(`/restrictions/${encodeURIComponent(id)}`, body),
 
     deleteRestriction: (id: string) => client.delete(`/restrictions/${encodeURIComponent(id)}`),
 

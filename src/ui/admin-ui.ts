@@ -196,6 +196,7 @@ export async function loadAdminStats(): Promise<void> {
 
 const usersState = { q: "", role: "", page: 1, limit: 50, total: 0 };
 /** The user currently open in the action panel (null = panel hidden). */
+let panelGeneration = 0;
 let selUser: AdminUserRow | null = null;
 
 export async function loadAdminUsers(): Promise<void> {
@@ -264,7 +265,7 @@ function restrictionLabel(r: RestrictionViewWire): string {
   if (r.sanctions?.sendModmail) kinds.push("no-modmail");
   const kind = kinds.join("+") || "restriction";
   const until = r.expiresAt ? ` until ${fmtWhen(r.expiresAt)}` : " (permanent)";
-  return `${kind}${r.reason ? ` — ${r.reason}` : ""}${until}`;
+  return `${r.clanId ? "Clan " + r.clanId : r.scope} · ${kind}${r.reason ? ` — ${r.reason}` : ""}${until}`;
 }
 
 /** One restriction pill — active rows are painted red; lifted/expired rows are
@@ -273,7 +274,8 @@ function restrictionPill(r: RestrictionViewWire): string {
   const st = restrictionState(r);
   const label = esc(restrictionLabel(r));
   if (st.status === "active") {
-    return `<div class="wd-pill wd-pill--err">${label}</div>`;
+    return `<div class="wd-pill wd-pill--err">${label}
+      <button type="button" class="wd-btn wd-btn--sm" data-act="lift" data-rid="${esc(r.id)}" data-label="${label}">Lift</button></div>`;
   }
   return `<div class="wd-pill" style="opacity:.6;text-decoration:line-through" title="${esc(st.detail)}">${label} <span class="sub" style="text-decoration:none">(${esc(st.detail)})</span></div>`;
 }
@@ -283,6 +285,10 @@ async function openUserPanel(ref: string): Promise<void> {
   if (!panel) return;
   const a = backendApi();
   if (!a) return;
+  const generation = ++panelGeneration;
+  const client = getActiveClient();
+  const current = () => generation === panelGeneration && client === getActiveClient() && panel.isConnected;
+  selUser = null;
   panel.style.display = "";
   panel.innerHTML = loading("Loading user…");
   try {
@@ -291,11 +297,12 @@ async function openUserPanel(ref: string): Promise<void> {
       a.moderation.userRestrictions(ref, { perPage: 20 }).catch(() => null),
       a.admin.notes(ref).catch(() => [] as AdminNoteWire[]),
     ]);
+    if (!current()) return;
     selUser = u;
     panel.innerHTML = renderUserPanel(u, restr?.items ?? [], notes ?? []);
     panel.scrollIntoView({ block: "nearest" });
   } catch (e: any) {
-    panel.innerHTML = errorState(errMsg(e));
+    if (current()) panel.innerHTML = errorState(errMsg(e));
   }
 }
 
@@ -430,6 +437,7 @@ async function onUserPanelClick(e: Event): Promise<void> {
   const act = el.dataset.act!;
   const panel = $("admin-user-panel");
   if (act === "close") {
+    ++panelGeneration;
     selUser = null;
     if (panel) {
       panel.style.display = "none";
@@ -455,6 +463,24 @@ async function onUserPanelClick(e: Event): Promise<void> {
   const reload = () => openUserPanel(u.id);
   try {
     switch (act) {
+      case "lift": {
+        const id = el.dataset.rid;
+        if (!id || !(el instanceof HTMLButtonElement) || el.disabled) return;
+        const client = getActiveClient();
+        const current = () => selUser === u && el.isConnected && client === getActiveClient();
+        el.disabled = true;
+        try {
+          if (!(await confirmDlg(`Lift this restriction for "${u.username}"?\n${el.dataset.label}`, "Lift restriction")) || !current()) return;
+          await a.moderation.deleteRestriction(id);
+          if (current()) {
+            toast("Admin", "Restriction lifted");
+            await reload();
+          }
+        } finally {
+          el.disabled = false;
+        }
+        break;
+      }
       case "promote": {
         const role = ($("admin-up-role") as HTMLSelectElement | null)?.value;
         if (!role) return;

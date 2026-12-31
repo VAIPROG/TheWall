@@ -131,11 +131,13 @@ RestrictionById:
         $ref: "../components/responses/common.yaml#/Forbidden"
       "404":
         $ref: "../components/responses/common.yaml#/NotFound"
+      "409":
+        $ref: "../components/responses/common.yaml#/Conflict"
   delete:
     tags: [Restrictions]
     summary: Remove a restriction
     operationId: deleteRestriction
-    description: Removes the restriction. Logged in audit trail.
+    description: Lifts the restriction and records the action once. Repeated requests preserve the original moderator and removal time.
     parameters:
       - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
       - $ref: "../components/parameters/common.yaml#/RestrictionIdPath"

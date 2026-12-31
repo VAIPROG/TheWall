@@ -4931,12 +4931,14 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
     delete:
       tags:
         - Restrictions
       summary: Remove a restriction
       operationId: deleteRestriction
-      description: Removes the restriction. Logged in audit trail.
+      description: Lifts the restriction and records the action once. Repeated requests preserve the original moderator and removal time.
       parameters:
         - $ref: '#/components/parameters/ClientVersionHeader'
         - $ref: '#/components/parameters/RestrictionIdPath'
@@ -10042,9 +10044,10 @@ components:
           nullable: true
           description: Required when scope is "clan".
         durationMinutes:
+          minimum: 0
           type: integer
           nullable: true
-          description: Duration in minutes. Null means permanent.
+          description: Duration in minutes. Zero, null or omission means permanent.
         reason:
           type: string
           maxLength: 1000
@@ -10088,9 +10091,10 @@ components:
       type: object
       properties:
         durationMinutes:
+          minimum: 0
           type: integer
           nullable: true
-          description: Updated duration in minutes. Null makes it permanent.
+          description: Minutes from now. Zero makes it permanent. Null or omission preserves the expiry.
         reason:
           type: string
           maxLength: 1000

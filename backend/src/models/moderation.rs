@@ -148,7 +148,7 @@ pub struct RestrictionCreate {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RestrictionUpdate {
-    /// New duration in minutes from now. None = make permanent (clear expires_at).
+    /// New duration in minutes from now. Zero clears expiry. None preserves the existing expiry.
     pub duration_minutes: Option<i64>,
     pub reason: Option<String>,
     pub sanctions: Option<Sanctions>,

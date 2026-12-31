@@ -25,6 +25,8 @@ async fn fixture() -> (AppState, sqlx::PgPool) {
         "pinned_templates",
         "pinned_messages",
         "mod_audit_log",
+        "restrictions",
+        "clan_bans",
         "chats",
         "messages",
         "chat_reads",
@@ -315,4 +317,97 @@ async fn share_password_rotation_and_anonymous_exports() {
         export("new", HeaderMap::new()).await.unwrap_err().0,
         StatusCode::NOT_FOUND
     );
+}
+
+#[tokio::test]
+#[ignore = "requires migrated PostgreSQL"]
+async fn restriction_audit_and_repeated_removal() {
+    use crate::routes::v3::moderation::*;
+    use axum::{Json, extract::Path, http::StatusCode};
+    let (state, pool) = fixture().await;
+    let actor = Uuid::new_v4();
+    let target = Uuid::new_v4();
+    sqlx::query("INSERT INTO pg_temp.users(id,external_id,username,global_role) VALUES ($1,'a','a','moderator'),($2,'b','b','user')")
+        .bind(actor).bind(target).execute(&pool).await.unwrap();
+    let create = |user_id, minutes: i64| {
+        create_restriction(AuthUser{user_id},State(state.clone()),Json(serde_json::from_value(serde_json::json!({
+        "userId":target,"scope":"global","durationMinutes":minutes,"sanctions":{"mute":true}
+    })).unwrap()))
+    };
+    assert_eq!(
+        create(target, 5).await.unwrap_err().0,
+        StatusCode::FORBIDDEN
+    );
+    for minutes in [-1, i64::MAX] {
+        assert_eq!(
+            create(actor, minutes).await.unwrap_err().0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let (_, Json(view)) = create(actor, 5).await.unwrap();
+    let id = view.id;
+    let update = || {
+        update_restriction(
+            AuthUser { user_id: actor },
+            State(state.clone()),
+            Path(id),
+            Json(serde_json::from_value(serde_json::json!({"reason":"updated"})).unwrap()),
+        )
+    };
+    let Json(updated) = update().await.unwrap();
+    assert_eq!(updated.expires_at, view.expires_at);
+    assert!(updated.sanctions.mute);
+    let remove = || delete_restriction(AuthUser { user_id: actor }, State(state.clone()), Path(id));
+    sqlx::query("ALTER TABLE pg_temp.mod_audit_log ADD CONSTRAINT reject_remove CHECK (action <> 'restriction_removed')").execute(&pool).await.unwrap();
+    assert_eq!(
+        remove().await.unwrap_err().0,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT removed_at IS NULL FROM pg_temp.restrictions")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    );
+    sqlx::query("ALTER TABLE pg_temp.mod_audit_log DROP CONSTRAINT reject_remove")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let _ = remove().await.unwrap();
+    let _ = remove().await.unwrap();
+    assert_eq!(update().await.unwrap_err().0, StatusCode::CONFLICT);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pg_temp.mod_audit_log")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        3
+    );
+
+    let clan = Uuid::new_v4();
+    sqlx::query(
+        "CREATE UNIQUE INDEX ON pg_temp.clan_bans(clan_id,user_id) WHERE removed_at IS NULL",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let ban = |minutes: i64| {
+        create_restriction(AuthUser{user_id:actor},State(state.clone()),Json(serde_json::from_value(serde_json::json!({
+        "userId":target,"scope":"clan","clanId":clan,"durationMinutes":minutes,"sanctions":{"ban":true}
+    })).unwrap()))
+    };
+    let (_, Json(permanent)) = ban(0).await.unwrap();
+    let (_, Json(timed)) = ban(60).await.unwrap();
+    let active = || {
+        sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
+            "SELECT expires_at FROM pg_temp.clan_bans WHERE removed_at IS NULL",
+        )
+        .fetch_optional(&pool)
+    };
+    assert_eq!(active().await.unwrap(), Some(None));
+    let lift = |id| delete_restriction(AuthUser { user_id: actor }, State(state.clone()), Path(id));
+    let _ = lift(permanent.id).await.unwrap();
+    assert_eq!(active().await.unwrap(), Some(timed.expires_at));
+    let _ = lift(timed.id).await.unwrap();
+    assert_eq!(active().await.unwrap(), None);
 }

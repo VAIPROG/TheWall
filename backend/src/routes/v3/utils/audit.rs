@@ -3,7 +3,6 @@
 //! `log_action` inserts a row into `mod_audit_log`. Callers can choose
 //! to ignore the returned error (best-effort logging) or propagate it.
 
-use sqlx::PgPool;
 use uuid::Uuid;
 
 /// Insert a moderation audit event.
@@ -13,8 +12,8 @@ use uuid::Uuid;
 /// - `target_type`: e.g. `"user"`, `"clan"`, `"restriction"`.
 /// - `target_id`: UUID (or other id) as a string.
 /// - `details`: arbitrary JSON context.
-pub async fn log_action(
-    pool: &PgPool,
+pub async fn log_action<'a>(
+    pool: impl sqlx::Executor<'a, Database = sqlx::Postgres>,
     moderator_id: Uuid,
     action: &str,
     target_type: &str,

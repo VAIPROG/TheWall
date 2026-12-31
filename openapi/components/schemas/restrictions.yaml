@@ -113,9 +113,10 @@ RestrictionCreate:
       nullable: true
       description: Required when scope is "clan".
     durationMinutes:
+      minimum: 0
       type: integer
       nullable: true
-      description: Duration in minutes. Null means permanent.
+      description: Duration in minutes. Zero, null or omission means permanent.
     reason:
       type: string
       maxLength: 1000
@@ -160,9 +161,10 @@ RestrictionUpdate:
   type: object
   properties:
     durationMinutes:
+      minimum: 0
       type: integer
       nullable: true
-      description: Updated duration in minutes. Null makes it permanent.
+      description: Minutes from now. Zero makes it permanent. Null or omission preserves the expiry.
     reason:
       type: string
       maxLength: 1000
