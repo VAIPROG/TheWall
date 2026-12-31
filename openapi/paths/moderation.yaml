@@ -9,11 +9,27 @@ ModerationReports:
     operationId: listReports
     description: |
       Paginated list of reports. Filterable by status, type,
-      and date range. Moderator+ only.
+      assignee and UTC creation time. Newest first, with report ID as tie-breaker. Moderator+ only.
     parameters:
       - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
       - $ref: "../components/parameters/common.yaml#/PageParam"
       - $ref: "../components/parameters/common.yaml#/PerPageParam"
+      - name: assigned_mod_id
+        in: query
+        description: Filter by assigned moderator. Cannot be combined with unassigned=true.
+        schema: { type: string, format: uuid }
+      - name: unassigned
+        in: query
+        description: True selects unassigned reports, false selects assigned reports.
+        schema: { type: boolean }
+      - name: created_from
+        in: query
+        description: Inclusive start of the creation interval.
+        schema: { type: string, format: date-time }
+      - name: created_before
+        in: query
+        description: Exclusive end of the creation interval.
+        schema: { type: string, format: date-time }
       - name: status
         in: query
         schema:
@@ -34,6 +50,8 @@ ModerationReports:
           application/json:
             schema:
               $ref: "../components/schemas/moderation.yaml#/ReportPage"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
       "403":
@@ -67,7 +85,10 @@ ModerationReportById:
     tags: [Moderation]
     summary: Update report status
     operationId: updateReport
-    description: Assign moderator, change status, or add notes.
+    description: |
+      Assign a global moderator or change status on pending reports. Notes can
+      also be edited after closure. Reviewing without an explicit assignee
+      claims the report and returns 409 if another moderator already owns it.
     parameters:
       - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
       - $ref: "../components/parameters/common.yaml#/ReportIdPath"
@@ -87,6 +108,10 @@ ModerationReportById:
           application/json:
             schema:
               $ref: "../components/schemas/moderation.yaml#/Report"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
+      "409":
+        $ref: "../components/responses/common.yaml#/Conflict"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
       "403":
@@ -101,7 +126,9 @@ ModerationReportResolve:
     operationId: resolveReport
     description: |
       Marks as resolved with a resolution action.
-      Optionally creates a restriction as part of resolution.
+      With createRestriction=true, applies a permanent global ban to the
+      target user or content owner. Returns 422 if no user can be identified.
+      Closed reports return 409. The decision, ban and audit entry commit together.
     parameters:
       - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
       - $ref: "../components/parameters/common.yaml#/ReportIdPath"
@@ -121,6 +148,12 @@ ModerationReportResolve:
           application/json:
             schema:
               $ref: "../components/schemas/moderation.yaml#/Report"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
+      "409":
+        $ref: "../components/responses/common.yaml#/Conflict"
+      "422":
+        $ref: "../components/responses/common.yaml#/UnprocessableEntity"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
       "403":
@@ -151,6 +184,10 @@ ModerationReportDismiss:
           application/json:
             schema:
               $ref: "../components/schemas/moderation.yaml#/Report"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
+      "409":
+        $ref: "../components/responses/common.yaml#/Conflict"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
       "403":

@@ -5197,11 +5197,34 @@ paths:
       operationId: listReports
       description: |
         Paginated list of reports. Filterable by status, type,
-        and date range. Moderator+ only.
+        assignee and UTC creation time. Newest first, with report ID as tie-breaker. Moderator+ only.
       parameters:
         - $ref: '#/components/parameters/ClientVersionHeader'
         - $ref: '#/components/parameters/PageParam'
         - $ref: '#/components/parameters/PerPageParam'
+        - name: assigned_mod_id
+          in: query
+          description: Filter by assigned moderator. Cannot be combined with unassigned=true.
+          schema:
+            type: string
+            format: uuid
+        - name: unassigned
+          in: query
+          description: True selects unassigned reports, false selects assigned reports.
+          schema:
+            type: boolean
+        - name: created_from
+          in: query
+          description: Inclusive start of the creation interval.
+          schema:
+            type: string
+            format: date-time
+        - name: created_before
+          in: query
+          description: Exclusive end of the creation interval.
+          schema:
+            type: string
+            format: date-time
         - name: status
           in: query
           schema:
@@ -5230,6 +5253,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReportPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -5264,7 +5289,10 @@ paths:
         - Moderation
       summary: Update report status
       operationId: updateReport
-      description: Assign moderator, change status, or add notes.
+      description: |
+        Assign a global moderator or change status on pending reports. Notes can
+        also be edited after closure. Reviewing without an explicit assignee
+        claims the report and returns 409 if another moderator already owns it.
       parameters:
         - $ref: '#/components/parameters/ClientVersionHeader'
         - $ref: '#/components/parameters/ReportIdPath'
@@ -5284,12 +5312,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Report'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /moderation/reports/{reportId}/resolve:
     post:
       tags:
@@ -5298,7 +5330,9 @@ paths:
       operationId: resolveReport
       description: |
         Marks as resolved with a resolution action.
-        Optionally creates a restriction as part of resolution.
+        With createRestriction=true, applies a permanent global ban to the
+        target user or content owner. Returns 422 if no user can be identified.
+        Closed reports return 409. The decision, ban and audit entry commit together.
       parameters:
         - $ref: '#/components/parameters/ClientVersionHeader'
         - $ref: '#/components/parameters/ReportIdPath'
@@ -5318,12 +5352,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Report'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
   /moderation/reports/{reportId}/dismiss:
     post:
       tags:
@@ -5348,12 +5388,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Report'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /moderation/queue:
     get:
       tags:
@@ -10309,7 +10353,8 @@ components:
         reporterId:
           type: string
           format: uuid
-          description: Account UUID of the reporter.
+          nullable: true
+          description: Account UUID of the reporter, if still available.
         reporterUsername:
           type: string
           description: Username of the reporter.
@@ -10337,6 +10382,20 @@ components:
           type: string
           nullable: true
           description: Final resolution summary when resolved.
+        resolvedBy:
+          type: string
+          format: uuid
+          nullable: true
+          description: Moderator who resolved or dismissed the report.
+        resolvedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Time of the final decision.
+        notes:
+          type: string
+          maxLength: 1000
+          description: Internal moderator notes.
         createdAt:
           type: string
           format: date-time
@@ -10347,8 +10406,15 @@ components:
           description: Timestamp of the last update.
     ReportPage:
       allOf:
-        - $ref: '#/components/schemas/Report'
         - $ref: '#/components/schemas/Pagination'
+        - type: object
+          required:
+            - items
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Report'
     ReportUpdate:
       type: object
       properties:

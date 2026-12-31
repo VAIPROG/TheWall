@@ -199,7 +199,9 @@ pub struct ReportView {
     pub status: String,
     pub assigned_mod_id: Option<Uuid>,
     pub resolution: Option<String>,
-    /// Internal moderator notes (additive — not in the frozen spec but stored).
+    pub resolved_by: Option<Uuid>,
+    pub resolved_at: Option<DateTime<Utc>>,
+    /// Internal moderator notes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -220,6 +222,8 @@ impl ReportView {
             status: r.status,
             assigned_mod_id: r.assigned_mod_id,
             resolution: r.resolution,
+            resolved_by: r.resolved_by,
+            resolved_at: r.resolved_at,
             notes: r.notes,
             created_at: r.created_at,
             updated_at: r.updated_at,

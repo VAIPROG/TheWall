@@ -67,6 +67,8 @@ export interface ReportViewWire {
   status: "open" | "reviewing" | "resolved" | "dismissed";
   assignedModId?: string | null;
   resolution?: string | null;
+  resolvedBy?: string | null;
+  resolvedAt?: string | null;
   notes?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -153,15 +155,21 @@ export function buildModerationApi(client: BackendClient) {
       }),
 
     // Reports ------------------------------------------------------------
-    /** NOTE: `ListReportsQuery` (reports.rs:104) has no serde rename — the
-     *  query params are snake_case `per_page` and the type filter is the
-     *  literal `type`. */
-    listReports: (params?: { page?: number; perPage?: number; status?: string; type?: string }) =>
+    /** Creation interval is inclusive at the start, exclusive at the end. */
+    listReports: (params?: {
+      page?: number; perPage?: number; status?: string; type?: string;
+      assignedModId?: string; unassigned?: boolean;
+      createdFrom?: string; createdBefore?: string;
+    }) =>
       client.get<ReportPageWire>("/moderation/reports", {
         page: params?.page,
         per_page: params?.perPage,
         status: params?.status,
         type: params?.type,
+        assigned_mod_id: params?.assignedModId,
+        unassigned: params?.unassigned,
+        created_from: params?.createdFrom,
+        created_before: params?.createdBefore,
       }),
 
     getReport: (id: string) => client.get<ReportViewWire>(`/moderation/reports/${encodeURIComponent(id)}`),
