@@ -168,6 +168,7 @@ export function removeProtectedRegion(id: string): boolean {
 export async function verifyRegion(region: ProtectedRegion): Promise<ProtectionReport> {
   const ref = await decodePng(region.refPng, region.w, region.h);
   const cur = await readWallRegionFromTiles(region.x, region.y, region.w, region.h);
+  if (!cur) throw new Error("Incomplete wall data");
   const verdict = evaluateProtection(ref, region.w, region.h, cur, region.tolerancePct);
   if (!verdict.ok) {
     log(
@@ -192,7 +193,12 @@ export async function verifyRegion(region: ProtectedRegion): Promise<ProtectionR
   return { region, verdict };
 }
 
-export async function verifyAllRegions(): Promise<ProtectionReport[]> {
+let verifying: Promise<ProtectionReport[]> | undefined;
+export function verifyAllRegions(): Promise<ProtectionReport[]> {
+  return verifying ??= verifyRegions().finally(() => { verifying = undefined; });
+}
+
+async function verifyRegions(): Promise<ProtectionReport[]> {
   const out: ProtectionReport[] = [];
   for (const r of listProtectedRegions()) {
     try {

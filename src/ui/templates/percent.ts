@@ -73,6 +73,7 @@ export async function computePercentPainted(
     quantizeImageData(id);
 
     const live = await readWallRegionFromTiles(layer.x, layer.y, fw, fh);
+    if (!live) return null;
     const { total, match } = diffTemplate(id.data, fw, fh, live, {
       tol: toleranceFromPct(cfg.progressTolerancePct),
     });

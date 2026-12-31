@@ -57,3 +57,31 @@ export function tilesForRegion(
     sy: oy - gridY,
   };
 }
+
+/** Coalesce only overlapping reads. Once a request settles, the next poll
+ * must see fresh wall data. All readers share the same concurrency budget. */
+export function tileLoader<T>(load: (x: number, y: number) => Promise<T>, limit: number) {
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("Invalid tile concurrency");
+  const pending = new Map<string, Promise<T>>();
+  const queue: Array<() => void> = [];
+  let active = 0;
+  return (x: number, y: number): Promise<T> => {
+    const key = x + ":" + y;
+    const existing = pending.get(key);
+    if (existing) return existing;
+    const slot = new Promise<void>((start) => {
+      if (active < limit) {
+        active++;
+        start();
+      } else queue.push(start);
+    });
+    const request = slot.then(() => load(x, y)).finally(() => {
+      pending.delete(key);
+      const next = queue.shift();
+      if (next) next();
+      else active--;
+    });
+    pending.set(key, request);
+    return request;
+  };
+}

@@ -26,7 +26,7 @@ import { SITE, WS_HOST, WALL_W, WALL_H } from "./constants";
 import { log } from "./log";
 import { toast } from "./notify";
 import { errMsg } from "./helpers";
-import { tilesForRegion, TILE_SIZE } from "./wall-tiles";
+import { tileLoader, tilesForRegion, TILE_SIZE } from "./wall-tiles";
 
 export type SnapshotQuality = "low" | "medium" | "high";
 
@@ -52,8 +52,12 @@ function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("load failed: " + url));
+    const timeout = setTimeout(() => {
+      img.removeAttribute("src");
+      reject(new Error("image load timed out"));
+    }, 15000);
+    img.onload = () => { clearTimeout(timeout); resolve(img); };
+    img.onerror = () => { clearTimeout(timeout); reject(new Error("image load failed")); };
     img.src = url;
   });
 }
@@ -190,61 +194,42 @@ export async function captureWallSnapshot(opts: SnapshotOptions = {}): Promise<B
  * Template-region read (for progress / diff)
  * ------------------------------------------------------------------------ */
 
-let _regionCanvas: HTMLCanvasElement | null = null;
-let _regionCtx: CanvasRenderingContext2D | null = null;
+const loadNativeTile = tileLoader((x, y) =>
+  loadImage(`${WS_HOST}/tiles/0/${x}/${y}.png?v=${Date.now()}`), PARALLEL);
 
-/**
- * Read a w×h wall region under (ox, oy) straight from native (layer-0) tiles.
- *
- * Full-resolution and independent of camera zoom / overview-vs-live mode, so a
- * template scores correctly even where it's currently off screen — the site's
- * on-screen drawable-canvas is only viewport-sized and can't provide that.
- * Only the tiles overlapping the template are fetched. Missing or unpainted
- * pixels come back transparent (counted as "not painted" by the diff). Returns
- * null when no covering tile could be fetched.
- *
- * Reuses one offscreen canvas across calls (resized as needed) instead of
- * allocating per call.
- */
+/** Independent scratch surface per read. A partially downloaded region is
+ * unknown, not evidence of a repaint. Transparent pixels in a loaded PNG
+ * and pixels outside the wall are valid empty cells. */
 export async function readWallRegionFromTiles(
-  ox: number,
-  oy: number,
-  w: number,
-  h: number,
+  ox: number, oy: number, w: number, h: number,
 ): Promise<Uint8ClampedArray | null> {
-  const reg = tilesForRegion(ox, oy, w, h, TILE_SIZE);
-  if (!_regionCanvas) _regionCanvas = document.createElement("canvas");
-  if (_regionCanvas.width !== reg.cw || _regionCanvas.height !== reg.ch) {
-    _regionCanvas.width = reg.cw;
-    _regionCanvas.height = reg.ch;
-    _regionCtx = _regionCanvas.getContext("2d", { willReadFrequently: true });
-  }
-  const ctx = _regionCtx;
+  if (![ox, oy, w, h].every(Number.isFinite) || w <= 0 || h <= 0) return null;
+  const reg = tilesForRegion(Math.floor(ox), Math.floor(oy), w, h);
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return null;
-  ctx.clearRect(0, 0, reg.cw, reg.ch);
-
-  const bust = String(Date.now());
-  let any = false;
   const jobs: Promise<void>[] = [];
-  for (let ty = reg.ty0; ty <= reg.ty1; ty++) {
-    for (let tx = reg.tx0; tx <= reg.tx1; tx++) {
-      if (tx < 0 || ty < 0) continue; // off-wall tile — leave transparent
-      jobs.push(
-        (async () => {
-          try {
-            const img = await loadImage(`${WS_HOST}/tiles/0/${tx}/${ty}.png?v=${bust}`);
-            ctx.drawImage(img, (tx - reg.tx0) * TILE_SIZE, (ty - reg.ty0) * TILE_SIZE);
-            any = true;
-          } catch {
-            /* missing tile = unpainted region */
-          }
-        })(),
-      );
+  for (let ty = Math.max(0, reg.ty0); ty <= Math.min(reg.ty1, rowsAtLayer(0) - 1); ty++) {
+    for (let tx = Math.max(0, reg.tx0); tx <= Math.min(reg.tx1, colsAtLayer(0) - 1); tx++) {
+      jobs.push(loadNativeTile(tx, ty).then((img) => {
+        const x = tx * TILE_SIZE;
+        const y = ty * TILE_SIZE;
+        const width = Math.min(img.naturalWidth, WALL_W - x);
+        const height = Math.min(img.naturalHeight, WALL_H - y);
+        ctx.drawImage(img, 0, 0, width, height, x - Math.floor(ox), y - Math.floor(oy), width, height);
+      }));
     }
   }
-  await Promise.all(jobs);
-  if (!any) return null;
-  return ctx.getImageData(reg.sx, reg.sy, w, h).data;
+  try {
+    if (!jobs.length) return null;
+    const results = await Promise.allSettled(jobs);
+    if (results.some(r => r.status === "rejected")) return null;
+    return ctx.getImageData(0, 0, w, h).data;
+  } finally {
+    canvas.width = 0;
+  }
 }
 
 export async function downloadWallSnapshot(quality: SnapshotQuality = "high"): Promise<void> {

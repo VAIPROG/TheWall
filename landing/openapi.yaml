@@ -4394,6 +4394,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          description: Invalid image data or output exceeds the render limit of 33,554,432 pixels.
   /templates/{templateId}/png:
     get:
       tags:
@@ -4436,6 +4438,8 @@ paths:
                 format: binary
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          description: Invalid image data or output exceeds the render limit of 33,554,432 pixels.
   /templates/{templateId}/animated:
     get:
       tags:
@@ -4493,7 +4497,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '422':
-          description: Animation timeline resolved to zero visible frames.
+          description: No visible frames, invalid image data, or the render budget was exceeded.
   /templates/{templateId}/charity:
     get:
       tags:

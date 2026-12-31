@@ -32,7 +32,7 @@ const SPEC = join(root, "openapi", "openapi.yml");
 const BUNDLE = join(root, "landing", "openapi.yaml");
 const REDOC_STATIC = join(root, "landing", "api-docs", "redoc-static.html");
 
-const REDOCLY = "@redocly/cli@latest";
+const REDOCLY = "@redocly/cli@2.99.0";
 
 const checkOnly = process.argv.includes("--check");
 
@@ -66,16 +66,10 @@ if (!existsSync(SPEC)) {
 console.log(`  API docs generator`);
 console.log(`  source: ${rel(SPEC)}\n`);
 
-// 1. Lint — advisory only. Spec problems are surfaced but never block doc
-//    generation (bundle + build-docs tolerate them), so `bun run docs` always
-//    produces output. Fix lint errors separately.
+// A failed lint must leave the last verified bundle intact.
 const lint = run(["bunx", REDOCLY, "lint", SPEC, "--format", "stylish"]);
-if (lint.ok) {
-  console.log(`  ✔ lint passed`);
-} else {
-  const errs = (lint.out.match(/error/gi) || []).length;
-  console.log(`  ⚠ lint reported problems (${errs}) — continuing; run \`bunx ${REDOCLY} lint ${rel(SPEC)}\` for detail`);
-}
+if (!lint.ok) fail("OpenAPI lint failed", lint.out);
+console.log("  ✔ lint passed");
 
 // 2. Bundle the multi-file tree into the single file the viewers load.
 const staged = join(root, "landing", ".openapi-" + process.pid + ".yaml");

@@ -33,15 +33,21 @@ export async function templateProgress(paintRemaining: boolean): Promise<void> {
   }
 
   const { data, w, h } = tpl;
+  const { x: ox, y: oy } = overlayData;
 
   let live: Uint8ClampedArray | null;
   try {
-    live = await readWallRegionFromTiles(overlayData.x, overlayData.y, w, h);
+    live = await readWallRegionFromTiles(ox, oy, w, h);
   } catch (e: any) {
     toast(t("progress"), "wall read failed (" + (e.name || e) + ")");
     return;
   }
 
+  if (getCachedTemplate()?.data !== data || overlayData.x !== ox || overlayData.y !== oy) return;
+  if (!live) {
+    toast(t("progress"), "Wall data unavailable. Try again.");
+    return;
+  }
   const gctx = paintRemaining ? guideCtx : null;
   if (gctx) gctx.clearRect(0, 0, WALL_W, WALL_H);
 

@@ -498,7 +498,10 @@ export function wireAnimAndProtect(): void {
   $("btn-protect-verify")?.addEventListener("click", async () => {
     const reports = await verifyAllRegions();
     const broken = reports.filter((r) => !r.verdict.ok).length;
-    toast(t("protectLegend"), broken ? `${broken} region(s) BROKEN` : "all regions intact");
+    const missing = listProtectedRegions().length - reports.length;
+    const summary = [broken && `${broken} region(s) BROKEN`, missing > 0 && `${missing} unchecked`]
+      .filter(Boolean).join(", ");
+    toast(t("protectLegend"), summary || (reports.length ? "all regions intact" : "no regions"));
     await renderProtectLists();
   });
   $("btn-protect-refresh")?.addEventListener("click", () => void renderProtectLists());

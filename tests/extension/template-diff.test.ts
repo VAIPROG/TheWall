@@ -112,3 +112,11 @@ function buf(w: number, h: number, f: (x: number, y: number) => [number, number,
 }
 
 console.log("template-diff.test.ts: all assertions passed");
+
+// An empty tile must not count as a match for black, even at high tolerance.
+{
+  const black = buf(1, 1, () => [0, 0, 0, 255]);
+  const hole = new Uint8ClampedArray(4);
+  assert.equal(diffTemplate(black, 1, 1, hole, { tol: 765 }).match, 0);
+  assert.equal(diffTemplate(black, 1, 1, hole, { local: black }).localPending, 1);
+}

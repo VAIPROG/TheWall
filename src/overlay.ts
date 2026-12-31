@@ -478,7 +478,7 @@ function renderTemplateSvg(
         const i = (y * w + x) * 4;
         if (src[i + 3] < 128) continue; // template hole
         if (
-          liveBuf &&
+          liveBuf && liveBuf[i + 3] !== 0 &&
           colorClose(src[i], src[i + 1], src[i + 2], liveBuf[i], liveBuf[i + 1], liveBuf[i + 2])
         ) {
           matched++;

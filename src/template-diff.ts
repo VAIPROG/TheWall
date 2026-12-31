@@ -84,7 +84,7 @@ export function diffTemplate(
       if (tpl[i + 3] < 128) continue; // template hole — not paintable
       total++;
       const r = tpl[i], g = tpl[i + 1], b = tpl[i + 2];
-      if (live !== null && colorClose(r, g, b, live[i], live[i + 1], live[i + 2], tol)) {
+      if (live !== null && live[i + 3] !== 0 && colorClose(r, g, b, live[i], live[i + 1], live[i + 2], tol)) {
         match++;
       } else if (
         local !== null &&
