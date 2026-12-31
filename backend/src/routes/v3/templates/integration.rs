@@ -22,6 +22,10 @@ async fn fixture() -> (AppState, sqlx::PgPool) {
         "clans",
         "clan_memberships",
         "templates",
+        "server_config",
+        "notification_settings",
+        "notifications",
+        "mailbox_items",
         "pinned_templates",
         "pinned_messages",
         "mod_audit_log",
@@ -410,4 +414,99 @@ async fn restriction_audit_and_repeated_removal() {
     assert_eq!(active().await.unwrap(), Some(timed.expires_at));
     let _ = lift(timed.id).await.unwrap();
     assert_eq!(active().await.unwrap(), None);
+}
+
+#[tokio::test]
+#[ignore = "requires migrated PostgreSQL"]
+async fn template_review_version_and_delivery() {
+    use crate::{
+        models::{ModAction, TemplateVerifyRequest},
+        routes::v3::moderation,
+    };
+    use axum::{Json, extract::Path, http::StatusCode};
+    let (state, pool) = fixture().await;
+    let owner = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO pg_temp.users(id,external_id,username,global_role) VALUES ($1,'a','a','user'),($2,'b','b','admin')")
+        .bind(owner).bind(actor).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO pg_temp.templates(id,user_id,name,x,y,share,scope,status,version,document) VALUES ($1,$2,'test',0,0,'','private','approved',1,'{\"templates\":[{}]}')").bind(id).bind(owner).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO pg_temp.notification_settings(user_id,template_status_changes) VALUES ($1,false)").bind(owner).execute(&pool).await.unwrap();
+    let edit = |body| {
+        update(
+            AuthUser { user_id: owner },
+            State(state.clone()),
+            Path(id),
+            Json(serde_json::from_value(body).unwrap()),
+        )
+    };
+    let approve = |uid, expected_version| {
+        moderation::approve_template(
+            AuthUser { user_id: uid },
+            State(state.clone()),
+            Path(id),
+            Json(ModAction {
+                notes: None,
+                expected_version,
+            }),
+        )
+    };
+    let reject = |version| {
+        verify(
+            AuthUser { user_id: actor },
+            State(state.clone()),
+            Path(id),
+            Json(TemplateVerifyRequest {
+                decision: "reject".into(),
+                reason: Some("needs work".into()),
+                expected_version: Some(version),
+            }),
+        )
+    };
+    let Json(public) = edit(serde_json::json!({"scope":"public","expectedVersion":1}))
+        .await
+        .unwrap();
+    assert_eq!(public.status, "pending");
+    assert_eq!(
+        approve(owner, Some(2)).await.unwrap_err().0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        approve(actor, Some(1)).await.unwrap_err().0,
+        StatusCode::CONFLICT
+    );
+    sqlx::query("ALTER TABLE pg_temp.mod_audit_log ADD CONSTRAINT fail_review CHECK(false)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        approve(actor, Some(2)).await.unwrap_err().0,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    sqlx::query("ALTER TABLE pg_temp.mod_audit_log DROP CONSTRAINT fail_review")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let Json(approved) = approve(actor, Some(2)).await.unwrap();
+    assert_eq!(approved.version, 3);
+    assert_eq!(approved.status, "approved");
+    assert_eq!(reject(3).await.unwrap_err().0, StatusCode::CONFLICT);
+    let Json(password) = edit(serde_json::json!({"accessPassword":"fixture","expectedVersion":3}))
+        .await
+        .unwrap();
+    assert_eq!(password.status, "approved");
+    let Json(revised) = edit(serde_json::json!({"doc":{"notes":["changed"]},"expectedVersion":4}))
+        .await
+        .unwrap();
+    assert_eq!(revised.status, "pending");
+    assert_eq!(revised.verified_by, None);
+    assert_eq!(reject(4).await.unwrap_err().0, StatusCode::CONFLICT);
+    let Json(rejected) = reject(5).await.unwrap();
+    assert_eq!(rejected.rejection_reason.as_deref(), Some("needs work"));
+    assert_eq!(
+        approve(actor, None).await.unwrap_err().0,
+        StatusCode::CONFLICT
+    );
+    let counts:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM pg_temp.mailbox_items),(SELECT count(*) FROM pg_temp.mod_audit_log),(SELECT count(*) FROM pg_temp.notifications)").fetch_one(&pool).await.unwrap();
+    assert_eq!(counts, (2, 2, 0));
 }

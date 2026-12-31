@@ -88,8 +88,8 @@ export function buildTemplatesApi(client: BackendClient) {
     report: (id: string, reason: string) =>
       client.post(`${path(id)}/report`, { reason }),
 
-    verify: (id: string, decision: "approve" | "reject", reason?: string) =>
-      client.post(`${path(id)}/verify`, { decision, reason }),
+    verify: (id: string, decision: "approve" | "reject", reason?: string, expectedVersion?: number) =>
+      client.post(`${path(id)}/verify`, { decision, reason, expectedVersion }),
 
     pin: (id: string) => client.post(`${path(id)}/pin`),
 

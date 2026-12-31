@@ -269,7 +269,9 @@ pub struct ReportDismiss {
 
 /// POST /moderation/queue/{id}/approve|reject body (ModAction).
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ModAction {
+    pub expected_version: Option<i32>,
     pub notes: Option<String>,
 }
 

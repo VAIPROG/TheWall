@@ -279,9 +279,7 @@ pub async fn notify(
     metadata: serde_json::Value,
 ) -> Result<Option<Uuid>, sqlx::Error> {
     let settings = sqlx::query_as::<_, NotificationSettings>(
-        r#"INSERT INTO notification_settings (user_id) VALUES ($1)
-           ON CONFLICT (user_id) DO NOTHING
-           RETURNING *"#,
+        "SELECT * FROM notification_settings WHERE user_id=$1",
     )
     .bind(user_id)
     .fetch_optional(pool)

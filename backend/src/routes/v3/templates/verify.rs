@@ -5,7 +5,7 @@
 //!   - For clan-scoped templates, a clan moderator+ of the template's clan may verify.
 //!   - Anyone else gets 403.
 //!
-//! On success the updated TemplateV3 row is returned and a best-effort mailbox
+//! On success the updated TemplateV3 row is returned and a transactional mailbox
 //! `template_event` is inserted to notify the template owner.
 use crate::http_error::ResultExt;
 
@@ -20,7 +20,10 @@ use crate::{
     AppState,
     auth::AuthUser,
     models::{TemplateV3, TemplateVerifyRequest},
-    routes::v3::{notifications, utils::permissions},
+    routes::v3::{
+        notifications,
+        utils::{audit, permissions},
+    },
 };
 
 /// Columns for every TemplateV3 RETURNING clause (mirrors read.rs).
@@ -38,7 +41,8 @@ pub(super) async fn can_verify(
 ) -> Result<bool, sqlx::Error> {
     if let ("clan", Some(cid)) = (scope, clan_id) {
         return Ok(permissions::effective_clan_role(pool, user_id, cid)
-            .await?.is_some_and(|role| role.is_moderator()));
+            .await?
+            .is_some_and(|role| role.is_moderator()));
     }
     Ok(permissions::global_role_of(pool, user_id).await?.is_admin())
 }
@@ -58,75 +62,140 @@ pub async fn verify(
     }
 
     // ── 2. Load the template ─────────────────────────────────────────────────
-    let row: Option<(Uuid, String, Option<Uuid>, i32)> = sqlx::query_as(
-        "SELECT user_id, scope, clan_id, version FROM templates WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_optional(&state.pool)
-    .await
-    .or_500()?;
+    let row: Option<(String, Option<Uuid>, i32)> =
+        sqlx::query_as("SELECT scope, clan_id, version FROM templates WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await
+            .or_500()?;
 
-    let (owner_id, scope, clan_id, version) = row.ok_or((StatusCode::NOT_FOUND, "not found".into()))?;
+    let (scope, clan_id, version) = row.ok_or((StatusCode::NOT_FOUND, "not found".into()))?;
 
     // ── 3. Authorise ─────────────────────────────────────────────────────────
-    if !can_verify(&state.pool, auth.user_id, &scope, clan_id).await.or_500()? {
+    if !can_verify(&state.pool, auth.user_id, &scope, clan_id)
+        .await
+        .or_500()?
+    {
         return Err((StatusCode::FORBIDDEN, "forbidden".into()));
     }
 
     // ── 4. Apply the decision ─────────────────────────────────────────────────
-    if body.expected_version.is_some_and(|expected| expected != version) {
-        return Err((StatusCode::CONFLICT, "template changed; review the latest version".into()));
+    if body
+        .expected_version
+        .is_some_and(|expected| expected != version)
+    {
+        return Err((
+            StatusCode::CONFLICT,
+            "template changed; review the latest version".into(),
+        ));
     }
-    let (status, reason) = if body.decision == "approve" {
+    decide(
+        &state,
+        id,
+        auth.user_id,
+        body.decision == "approve",
+        body.reason.as_deref(),
+        Some(version),
+    )
+    .await
+}
+
+/// Caller has checked either global queue authority or the exact scope/version
+/// reviewed by a clan moderator. Only one pending decision can commit.
+pub(in crate::routes::v3) async fn decide(
+    state: &AppState,
+    id: Uuid,
+    actor: Uuid,
+    approve: bool,
+    notes: Option<&str>,
+    expected: Option<i32>,
+) -> Result<Json<TemplateV3>, (StatusCode, String)> {
+    if notes.is_some_and(|n| n.chars().count() > 1000) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "notes cannot exceed 1000 characters".into(),
+        ));
+    }
+    let (status, reason) = if approve {
         ("approved", None)
     } else {
-        ("rejected", body.reason.as_deref())
+        ("rejected", notes)
     };
+    let mut tx = state.pool.begin().await.or_500()?;
     let template = sqlx::query_as::<_, TemplateV3>(&format!(
         r#"UPDATE templates
               SET version = version + 1, status = $2,
                   verified_by = $3, verified_at = NOW(), rejection_reason = $4
-            WHERE id = $1 AND version = $5
+            WHERE id = $1 AND status='pending' AND ($5::int IS NULL OR version=$5)
         RETURNING {COLS}"#
     ))
     .bind(id)
     .bind(status)
-    .bind(auth.user_id)
+    .bind(actor)
     .bind(reason)
-    .bind(version)
-    .fetch_optional(&state.pool)
+    .bind(expected)
+    .fetch_optional(&mut *tx)
     .await
-    .or_500()?
-    .ok_or((StatusCode::CONFLICT, "template changed; review the latest version".into()))?;
-
-    // ── 5. Mailbox + notification center (best-effort) ───────────────────────
-    let (title, body_text, event_name) = if body.decision == "approve" {
-        ("Template approved", "Your template was approved.", "approved")
+    .or_500()?;
+    let Some(template) = template else {
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM templates WHERE id=$1)")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .or_500()?;
+        return Err(if exists {
+            (
+                StatusCode::CONFLICT,
+                "template changed or already reviewed".into(),
+            )
+        } else {
+            (StatusCode::NOT_FOUND, "template not found".into())
+        });
+    };
+    let owner_id = template.user_id;
+    let action = if approve {
+        "template_approved"
     } else {
-        ("Template rejected", "Your template was rejected.", "rejected")
+        "template_rejected"
+    };
+    audit::log_action(&mut *tx,actor,action,"template",&id.to_string(),
+        serde_json::json!({"previousStatus":"pending","notes":notes,"ownerId":owner_id,"version":template.version})).await.or_500()?;
+
+    // ── 5. Mailbox + optional notification center ───────────────────────
+    let (title, body_text, event_name) = if approve {
+        (
+            "Template approved",
+            "Your template was approved.",
+            "approved",
+        )
+    } else {
+        (
+            "Template rejected",
+            "Your template was rejected.",
+            "rejected",
+        )
     };
 
     sqlx::query(
         r#"INSERT INTO mailbox_items (id, kind, sender_id, recipient_user_id, title, body, payload)
            VALUES (gen_random_uuid(), 'template_event', $1, $2,
                    $3, $4,
-                   jsonb_build_object('template_id', ($5::uuid)::text, 'event', $6::text))"#,
+                   jsonb_build_object('template_id', ($5::uuid)::text, 'event', $6::text, 'rejectionReason', $7::text))"#,
     )
-    .bind(auth.user_id)
+    .bind(actor)
     .bind(owner_id)
     .bind(title)
     .bind(body_text)
     .bind(id)
-    .bind(event_name)
-    .execute(&state.pool)
-    .await
-    .ok();
+    .bind(event_name).bind(reason)
+    .execute(&mut *tx).await.or_500()?;
+    tx.commit().await.or_500()?;
 
     let action_url = format!("/templates/{id}");
     let metadata = serde_json::json!({
         "templateId": id.to_string(),
-        "decision": body.decision,
-        "rejectionReason": body.reason,
+        "decision": if approve {"approve"} else {"reject"},
+        "rejectionReason": reason,
     });
     let _ = notifications::notify(
         &state.pool,

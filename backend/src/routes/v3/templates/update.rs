@@ -3,7 +3,7 @@
 //! Flexible partial edit of a stored V3 template. Supports:
 //!   - doc-level metadata (notes, contacts, access, authorVisibility, name)
 //!   - layer operations (add, remove, move, update) on document.templates[]
-//!   - scope / clan_id changes (owner only, same membership rules as create)
+//!   - scope / clan_id changes (owner or admin, same membership rules as create)
 //!   - optimistic concurrency via expectedVersion → 409 on mismatch
 //!
 //! Authorization:
@@ -43,41 +43,59 @@ pub async fn update(
     Json(body): Json<TemplatePatchV3>,
 ) -> Result<Json<TemplateV3>, (StatusCode, String)> {
     // ── 1. Load row ──────────────────────────────────────────────────────────
-    let row: Option<(Uuid, i32, Option<serde_json::Value>, String, Option<Uuid>, i32, i32, f64, String)> =
-        sqlx::query_as(
-            "SELECT user_id, version, document, scope, clan_id, x, y, scale, name \
+    let row: Option<(
+        Uuid,
+        i32,
+        Option<serde_json::Value>,
+        String,
+        Option<Uuid>,
+        i32,
+        i32,
+        f64,
+        String,
+    )> = sqlx::query_as(
+        "SELECT user_id, version, document, scope, clan_id, x, y, scale, name \
              FROM templates WHERE id = $1",
-        )
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await
-        .or_500()?;
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await
+    .or_500()?;
 
-    let (owner_id, version, document_opt, row_scope, row_clan_id, row_x, row_y, row_scale, row_name) =
-        row.ok_or((StatusCode::NOT_FOUND, "not found".into()))?;
+    let (
+        owner_id,
+        version,
+        document_opt,
+        row_scope,
+        row_clan_id,
+        row_x,
+        row_y,
+        row_scale,
+        row_name,
+    ) = row.ok_or((StatusCode::NOT_FOUND, "not found".into()))?;
 
     // ── 2. Authz ─────────────────────────────────────────────────────────────
     let is_owner = owner_id == auth.user_id;
-    let is_global_admin = permissions::global_role_of(&state.pool, auth.user_id)
+    let global = permissions::global_role_of(&state.pool, auth.user_id)
         .await
-        .or_500()?
-        .is_admin();
+        .or_500()?;
+    let is_global_admin = global.is_admin();
 
     // Co-editors: allowedToEdit in the document grants PATCH beyond the owner.
-    let user_clans: Vec<uuid::Uuid> = sqlx::query_scalar(
-        "SELECT clan_id FROM clan_memberships WHERE user_id = $1 AND active = true",
-    )
-    .bind(auth.user_id)
-    .fetch_all(&state.pool)
-    .await
-    .or_500()?;
-    let is_editor = document_opt
-        .as_ref()
-        .map(|d| crate::routes::v3::templates::acl::is_editor(auth.user_id, &user_clans, d))
-        .unwrap_or(false);
-
-    if !is_owner && !is_global_admin && !is_editor {
-        return Err((StatusCode::FORBIDDEN, "forbidden".into()));
+    if !is_owner && !is_global_admin {
+        let user_clans: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT clan_id FROM clan_memberships WHERE user_id = $1 AND active = true",
+        )
+        .bind(auth.user_id)
+        .fetch_all(&state.pool)
+        .await
+        .or_500()?;
+        if !document_opt
+            .as_ref()
+            .is_some_and(|doc| super::acl::is_editor(auth.user_id, &user_clans, doc))
+        {
+            return Err((StatusCode::FORBIDDEN, "forbidden".into()));
+        }
     }
 
     // ── 3. Optimistic concurrency ────────────────────────────────────────────
@@ -133,12 +151,11 @@ pub async fn update(
         .and_then(|v| v.as_f64())
         .unwrap_or(row_scale);
 
-    let new_scale = validate_template_scale(raw_scale)
-        .map_err(|(st, msg)| (st, msg.to_string()))?;
+    let new_scale =
+        validate_template_scale(raw_scale).map_err(|(st, msg)| (st, msg.to_string()))?;
 
     // ── 7. Resolve scope / clan_id changes ───────────────────────────────────
-    // Only the owner may change scope/clan (admins editing another user's
-    // template do not get to re-scope it on their behalf).
+    // Scope changes require ownership or global administrator privileges.
     let (new_scope, new_clan_id) = if let Some(ref requested_scope) = body.scope {
         if !is_owner && !is_global_admin {
             return Err((
@@ -206,7 +223,29 @@ pub async fn update(
         (requested_scope.clone(), clan_id)
     } else {
         // No scope change requested — keep current values.
-        (row_scope, row_clan_id)
+        (row_scope.clone(), row_clan_id)
+    };
+
+    // Password-only changes retain the existing decision.
+    let revised = new_scope != row_scope
+        || new_clan_id != row_clan_id
+        || body.doc.is_some()
+        || body.layer_ops.as_ref().is_some_and(|ops| !ops.is_empty());
+    let status = if revised && new_scope != "private" {
+        Some(
+            super::create::publication_status(
+                &state,
+                auth.user_id,
+                global,
+                &new_scope,
+                new_clan_id,
+            )
+            .await?,
+        )
+    } else if new_scope != row_scope {
+        Some("approved")
+    } else {
+        None
     };
 
     // ── 8. UPDATE ────────────────────────────────────────────────────────────
@@ -226,12 +265,16 @@ pub async fn update(
                   scale     = $6,
                   scope     = $7,
                   clan_id   = $8,
+                  status = COALESCE($12, status),
+                  verified_by = CASE WHEN $12 IS NULL THEN verified_by END,
+                  verified_at = CASE WHEN $12 IS NULL THEN verified_at END,
+                  rejection_reason = CASE WHEN $12 IS NULL THEN rejection_reason END,
                   access_password_hash = CASE
                       WHEN $9 = TRUE THEN NULL
                       WHEN $10 IS NOT NULL THEN $10
                       ELSE access_password_hash
                   END
-            WHERE id = $1
+            WHERE id = $1 AND version = $11
         RETURNING {COLS}"#
     ))
     .bind(id)
@@ -244,11 +287,16 @@ pub async fn update(
     .bind(new_clan_id)
     .bind(clear_password)
     .bind(pass_hash)
+    .bind(version)
+    .bind(status)
     .fetch_optional(&state.pool)
     .await
     .or_500()?;
 
-    let template = updated.ok_or((StatusCode::NOT_FOUND, "not found".into()))?;
+    let template = updated.ok_or((
+        StatusCode::CONFLICT,
+        "template changed; reload before editing".into(),
+    ))?;
 
     Ok(Json(template))
 }

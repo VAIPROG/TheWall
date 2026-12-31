@@ -12,7 +12,7 @@ mod read;
 pub(crate) mod render;
 mod report;
 mod update;
-mod verify;
+pub(super) mod verify;
 
 pub use backfill::backfill;
 pub use create::create;

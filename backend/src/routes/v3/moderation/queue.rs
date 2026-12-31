@@ -8,33 +8,27 @@
 //!   POST /api/v3/moderation/queue/{templateId}/approve
 //!   POST /api/v3/moderation/queue/{templateId}/reject
 
+use crate::http_error::ResultExt;
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::StatusCode,
 };
 use serde::Deserialize;
-use crate::http_error::ResultExt;
-use serde_json::json;
+
 use uuid::Uuid;
 
 use crate::{
     AppState,
     auth::AuthUser,
     models::{ModAction, TemplatePage, TemplateSummary, TemplateV3},
-    routes::v3::utils::{audit, permissions},
+    routes::v3::{templates::verify::decide, utils::permissions},
 };
-
-/// Columns for a TemplateV3 RETURNING clause (mirrors templates/verify.rs).
-const COLS: &str = r#"
-    id, user_id, name, x, y, scale, scope, status,
-    document, version, verified_by, verified_at,
-    rejection_reason, clan_id, author, created_at
-"#;
 
 #[derive(Debug, Deserialize)]
 pub struct QueueQuery {
     pub page: Option<i64>,
+    #[serde(alias = "perPage")]
     pub per_page: Option<i64>,
 }
 
@@ -51,7 +45,9 @@ pub async fn get_queue(
 
     let page = q.page.unwrap_or(1).max(1);
     let per_page = q.per_page.unwrap_or(20).clamp(1, 100);
-    let offset = (page - 1) * per_page;
+    let offset = (page - 1)
+        .checked_mul(per_page)
+        .ok_or((StatusCode::BAD_REQUEST, "page too large".into()))?;
 
     let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM templates WHERE status = 'pending'")
         .fetch_one(&state.pool)
@@ -64,7 +60,7 @@ pub async fn get_queue(
                   (document IS NOT NULL) AS has_document
              FROM templates
             WHERE status = 'pending'
-            ORDER BY created_at ASC
+            ORDER BY created_at ASC, id ASC
             LIMIT $1 OFFSET $2"#,
     )
     .bind(per_page)
@@ -73,9 +69,19 @@ pub async fn get_queue(
     .await
     .or_500()?;
 
-    let total_pages = if per_page > 0 { (total + per_page - 1) / per_page } else { 0 };
+    let total_pages = if per_page > 0 {
+        (total + per_page - 1) / per_page
+    } else {
+        0
+    };
 
-    Ok(Json(TemplatePage { items: rows, page, per_page, total, total_pages }))
+    Ok(Json(TemplatePage {
+        items: rows,
+        page,
+        per_page,
+        total,
+        total_pages,
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -89,7 +95,15 @@ pub async fn approve_template(
     Json(body): Json<ModAction>,
 ) -> Result<Json<TemplateV3>, (StatusCode, String)> {
     permissions::require_moderator(&auth, &state.pool).await?;
-    set_template_decision(&state, id, auth.user_id, true, body.notes.as_deref()).await
+    decide(
+        &state,
+        id,
+        auth.user_id,
+        true,
+        body.notes.as_deref(),
+        body.expected_version,
+    )
+    .await
 }
 
 // ---------------------------------------------------------------------------
@@ -103,100 +117,13 @@ pub async fn reject_template(
     Json(body): Json<ModAction>,
 ) -> Result<Json<TemplateV3>, (StatusCode, String)> {
     permissions::require_moderator(&auth, &state.pool).await?;
-    set_template_decision(&state, id, auth.user_id, false, body.notes.as_deref()).await
-}
-
-// ---------------------------------------------------------------------------
-// Shared approve/reject implementation
-// ---------------------------------------------------------------------------
-
-async fn set_template_decision(
-    state: &AppState,
-    id: Uuid,
-    mod_id: Uuid,
-    approve: bool,
-    notes: Option<&str>,
-) -> Result<Json<TemplateV3>, (StatusCode, String)> {
-    // Load owner + current status (404 if absent).
-    let row: Option<(Uuid, String)> = sqlx::query_as(
-        "SELECT user_id, status FROM templates WHERE id = $1",
+    decide(
+        &state,
+        id,
+        auth.user_id,
+        false,
+        body.notes.as_deref(),
+        body.expected_version,
     )
-    .bind(id)
-    .fetch_optional(&state.pool)
     .await
-    .or_500()?;
-    let (owner_id, prev_status) =
-        row.ok_or_else(|| (StatusCode::NOT_FOUND, "template not found".to_string()))?;
-
-    let updated: Option<TemplateV3> = if approve {
-        sqlx::query_as::<_, TemplateV3>(&format!(
-            r#"UPDATE templates
-                  SET status = 'approved',
-                      verified_by = $2,
-                      verified_at = NOW(),
-                      rejection_reason = NULL
-                WHERE id = $1
-            RETURNING {COLS}"#
-        ))
-        .bind(id)
-        .bind(mod_id)
-        .fetch_optional(&state.pool)
-        .await
-        .or_500()?
-    } else {
-        sqlx::query_as::<_, TemplateV3>(&format!(
-            r#"UPDATE templates
-                  SET status = 'rejected',
-                      verified_by = $2,
-                      verified_at = NOW(),
-                      rejection_reason = $3
-                WHERE id = $1
-            RETURNING {COLS}"#
-        ))
-        .bind(id)
-        .bind(mod_id)
-        .bind(notes)
-        .fetch_optional(&state.pool)
-        .await
-        .or_500()?
-    };
-
-    let template = updated.ok_or_else(|| (StatusCode::NOT_FOUND, "template not found".to_string()))?;
-
-    // Best-effort mailbox notification to the template owner.
-    let (title, body_text, event_name) = if approve {
-        ("Template approved", "Your template was approved by moderation.", "approved")
-    } else {
-        (
-            "Template rejected",
-            "Your template was rejected by moderation.",
-            "rejected",
-        )
-    };
-    let _ = sqlx::query(
-        r#"INSERT INTO mailbox_items (id, kind, sender_id, recipient_user_id, title, body, payload)
-           VALUES (gen_random_uuid(), 'template_event', $1, $2, $3, $4,
-                   jsonb_build_object('template_id', $5::text, 'event', $6))"#,
-    )
-    .bind(mod_id)
-    .bind(owner_id)
-    .bind(title)
-    .bind(body_text)
-    .bind(id)
-    .bind(event_name)
-    .execute(&state.pool)
-    .await;
-
-    let action = if approve { "template_approved" } else { "template_rejected" };
-    let _ = audit::log_action(
-        &state.pool,
-        mod_id,
-        action,
-        "template",
-        &id.to_string(),
-        json!({ "previousStatus": prev_status, "notes": notes, "ownerId": owner_id }),
-    )
-    .await;
-
-    Ok(Json(template))
 }

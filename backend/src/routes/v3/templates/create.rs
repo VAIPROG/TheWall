@@ -10,19 +10,15 @@
 //! validation, and the allow_public_template_publishing server_config gate.
 use crate::http_error::ResultExt;
 
-use axum::{
-    Json,
-    extract::State,
-    http::StatusCode,
-};
+use axum::{Json, extract::State, http::StatusCode};
 use uuid::Uuid;
 
 use crate::{
     AppState,
     auth::AuthUser,
     models::{TemplateCreateV3, TemplateCreated, TemplateV3},
-    routes::v3::utils::{permissions, sanctions},
     routes::templates::validate_template_scale,
+    routes::v3::utils::{permissions, sanctions},
 };
 
 pub async fn create(
@@ -39,14 +35,16 @@ pub async fn create(
     }
 
     // ── 2. Convert input to the-wall-dev/2 (passthrough for native v2) ───────
-    let crate::formats::Converted { document: mut doc, warnings } =
-        crate::formats::to_v2(
-            &body.source.format,
-            &body.source.document,
-            auth.user_id,
-            chrono::Utc::now(),
-        )
-        .map_err(|msg| (StatusCode::BAD_REQUEST, msg))?;
+    let crate::formats::Converted {
+        document: mut doc,
+        warnings,
+    } = crate::formats::to_v2(
+        &body.source.format,
+        &body.source.document,
+        auth.user_id,
+        chrono::Utc::now(),
+    )
+    .map_err(|msg| (StatusCode::BAD_REQUEST, msg))?;
 
     // ── 3. Extract primary layer from document.templates[0] ─────────────────
     let layer = doc
@@ -78,10 +76,7 @@ pub async fn create(
         .map(|v| v as i32)
         .unwrap_or(0);
 
-    let scale_raw: f64 = layer
-        .get("scale")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(1.0);
+    let scale_raw: f64 = layer.get("scale").and_then(|v| v.as_f64()).unwrap_or(1.0);
 
     // ── 4. Resolve clan_id (mirrors v2 create) ───────────────────────────────
     let (username, global_role): (String, String) =
@@ -141,41 +136,10 @@ pub async fn create(
         None
     };
 
-    // Apply restrictions to the resolved clan, including the default membership.
-    sanctions::check_sanctions(
-        &state.pool, auth.user_id, &[(sanctions::Sanction::PublishTemplates, clan_id)],
-    ).await?;
-
-    // ── 5a. Public publishing gate (allow_public_template_publishing) ────────
-    if body.scope == "public" && !is_global_admin {
-        let flag: Option<String> = sqlx::query_scalar(
-            "SELECT value FROM server_config WHERE key = 'allow_public_template_publishing'",
-        )
-        .fetch_optional(&state.pool)
-        .await
-        .or_500()?;
-
-        // Default is 'true' — only block when explicitly set to 'false'
-        if flag.as_deref() == Some("false") {
-            return Err((
-                StatusCode::FORBIDDEN,
-                "Public template publishing is currently disabled".to_string(),
-            ));
-        }
-    }
-
-    // ── 5b. Auto-approval ────────────────────────────────────────────────────
-    let auto_approve = body.scope == "private" || is_global_admin || match clan_id {
-        Some(cid) => global.is_moderator() ||
-            permissions::clan_role_of(&state.pool, auth.user_id, cid)
-                .await.or_500()?.is_some_and(|role| role.is_moderator()),
-        None => false,
-    };
-    let status = if auto_approve { "approved" } else { "pending" };
+    let status = publication_status(&state, auth.user_id, global, &body.scope, clan_id).await?;
 
     // ── 6. Validate scale ────────────────────────────────────────────────────
-    let scale = validate_template_scale(scale_raw)
-        .map_err(|(st, msg)| (st, msg.to_string()))?;
+    let scale = validate_template_scale(scale_raw).map_err(|(st, msg)| (st, msg.to_string()))?;
 
     // Default: a full-mode (object) author always carries the creator's id AND
     // nickname, so viewers see a username rather than a bare id. "anon"/null
@@ -185,7 +149,10 @@ pub async fn create(
             "id".to_string(),
             serde_json::Value::String(auth.user_id.to_string()),
         );
-        obj.insert("name".to_string(), serde_json::Value::String(username.clone()));
+        obj.insert(
+            "name".to_string(),
+            serde_json::Value::String(username.clone()),
+        );
     }
 
     // ── 8. INSERT ────────────────────────────────────────────────────────────
@@ -225,5 +192,56 @@ pub async fn create(
     .await
     .or_500()?;
 
-    Ok(Json(TemplateCreated { template: row, warnings }))
+    Ok(Json(TemplateCreated {
+        template: row,
+        warnings,
+    }))
+}
+
+pub(super) async fn publication_status(
+    state: &AppState,
+    actor: Uuid,
+    global: permissions::GlobalRole,
+    scope: &str,
+    clan_id: Option<Uuid>,
+) -> Result<&'static str, (StatusCode, String)> {
+    let is_global_admin = global.is_admin();
+    // Apply restrictions to the resolved clan, including the default membership.
+    sanctions::check_sanctions(
+        &state.pool,
+        actor,
+        &[(sanctions::Sanction::PublishTemplates, clan_id)],
+    )
+    .await?;
+
+    if scope == "public" && !is_global_admin {
+        let flag: Option<String> = sqlx::query_scalar(
+            "SELECT value FROM server_config WHERE key = 'allow_public_template_publishing'",
+        )
+        .fetch_optional(&state.pool)
+        .await
+        .or_500()?;
+
+        // Default is 'true' — only block when explicitly set to 'false'
+        if flag.as_deref() == Some("false") {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "Public template publishing is currently disabled".to_string(),
+            ));
+        }
+    }
+
+    let auto_approve = scope == "private"
+        || is_global_admin
+        || match clan_id {
+            Some(cid) => {
+                global.is_moderator()
+                    || permissions::clan_role_of(&state.pool, actor, cid)
+                        .await
+                        .or_500()?
+                        .is_some_and(|role| role.is_moderator())
+            }
+            None => false,
+        };
+    Ok(if auto_approve { "approved" } else { "pending" })
 }

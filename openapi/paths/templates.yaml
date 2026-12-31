@@ -322,6 +322,10 @@ TemplateById:
       guard against lost updates — the server returns `409 Conflict` when the
       stored version differs. Each successful PATCH increments `version`.
 
+      **Moderation.** Changes to public or clan content or scope follow the
+      same approval rules as creation and clear the previous reviewer and
+      rejection reason. Password-only edits preserve the moderation decision.
+
       **Scope changes.** Only the template owner or a global admin may change
       `scope` / `clanId`; `clan` scope additionally requires membership of the
       target clan. `accessPassword` sets the per-template share password; an
@@ -777,7 +781,7 @@ TemplateVerify:
     summary: Approve or reject a template
     operationId: verifyTemplate
     description: |
-      Submit a moderation decision (approve or reject) for a template.
+      Only pending templates can be reviewed. Decisions increment the version.
 
       **Authorization**
       - Global admin or owner may verify any template regardless of scope.
@@ -820,6 +824,6 @@ TemplateVerify:
       "404":
         $ref: "../components/responses/common.yaml#/NotFound"
       "409":
-        description: Template changed after review. Reload before submitting a new decision.
+        description: Template changed or already reviewed. Reload before submitting a new decision.
       "429":
         $ref: "../components/responses/common.yaml#/TooManyRequests"

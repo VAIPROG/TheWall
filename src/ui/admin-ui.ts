@@ -876,8 +876,8 @@ export async function loadQueue(): Promise<void> {
             <b>${esc(t.name)}</b> ${badge(t.scope, "member")}
             <br><span class="sub">@${t.x},${t.y} · ${t.scale}x · ${esc(fmtWhen(t.createdAt))}</span>
           </div>
-          <button class="wd-btn wd-btn--sm" data-qa="approve" data-tid="${esc(t.id)}">Approve</button>
-          <button class="wd-btn wd-btn--sm wd-btn--danger" data-qa="reject" data-tid="${esc(t.id)}">Reject…</button>
+          <button class="wd-btn wd-btn--sm" data-qa="approve" data-version="${esc(String(t.version))}" data-tid="${esc(t.id)}">Approve</button>
+          <button class="wd-btn wd-btn--sm wd-btn--danger" data-qa="reject" data-version="${esc(String(t.version))}" data-tid="${esc(t.id)}">Reject…</button>
         </div>`,
         )
         .join("") || emptyState("approval queue is empty", "✓");
@@ -894,19 +894,29 @@ async function onQueueClick(e: Event): Promise<void> {
   const a = backendApi();
   if (!a) return;
   const tid = el.dataset.tid;
+  const version = Number(el.dataset.version);
+  if (!Number.isSafeInteger(version)) {
+    await loadQueue();
+    return;
+  }
   try {
     if (el.dataset.qa === "approve") {
       if (!(await confirmDlg("Approve this template for the wall?", "Approve"))) return;
-      await a.moderation.approveTemplate(tid);
+      await a.moderation.approveTemplate(tid, undefined, version);
       toast("Admin", "template approved");
     } else {
       const notes = await promptDlg("Rejection reason (sent to the author):", "", "Reject template");
       if (notes === null) return;
-      await a.moderation.rejectTemplate(tid, notes || undefined);
+      await a.moderation.rejectTemplate(tid, notes || undefined, version);
       toast("Admin", "template rejected");
     }
     await loadQueue();
   } catch (err: any) {
+    if (err?.status === 409) {
+      await loadQueue();
+      await errorDlg("Template changed or already reviewed. The queue has been refreshed.");
+      return;
+    }
     await errorDlg("Queue action failed: " + errMsg(err));
   }
 }

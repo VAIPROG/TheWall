@@ -214,6 +214,8 @@ ModerationQueue:
           application/json:
             schema:
               $ref: "../components/schemas/templates.yaml#/TemplatePage"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
       "403":
@@ -224,6 +226,7 @@ ModerationQueueApprove:
     tags: [Moderation]
     summary: Approve a template
     operationId: approveTemplate
+    description: Approve a pending template and increment its version. The author receives a mailbox event.
     parameters:
       - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
       - $ref: "../components/parameters/common.yaml#/TemplateIdPath"
@@ -231,6 +234,7 @@ ModerationQueueApprove:
       - BearerAuth: []
       - ApiKeyAuth: []
     requestBody:
+      required: true
       content:
         application/json:
           schema:
@@ -242,6 +246,10 @@ ModerationQueueApprove:
           application/json:
             schema:
               $ref: "../components/schemas/templates.yaml#/Template"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
+      "409":
+        description: Template already reviewed or version changed. Reload before deciding.
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
       "403":
@@ -254,7 +262,7 @@ ModerationQueueReject:
     tags: [Moderation]
     summary: Reject a template
     operationId: rejectTemplate
-    description: Rejects with reason. Author is notified.
+    description: Reject a pending template and increment its version. The author receives the rejection reason.
     parameters:
       - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
       - $ref: "../components/parameters/common.yaml#/TemplateIdPath"
@@ -274,6 +282,10 @@ ModerationQueueReject:
           application/json:
             schema:
               $ref: "../components/schemas/templates.yaml#/Template"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
+      "409":
+        description: Template already reviewed or version changed. Reload before deciding.
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
       "403":

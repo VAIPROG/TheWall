@@ -169,6 +169,10 @@ ReportDismiss:
 ModAction:
   type: object
   properties:
+    expectedVersion:
+      type: integer
+      format: int32
+      description: Version reviewed by the moderator. Omit only to act on the latest pending version.
     notes:
       type: string
       maxLength: 1000

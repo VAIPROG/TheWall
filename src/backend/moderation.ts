@@ -202,11 +202,11 @@ export function buildModerationApi(client: BackendClient) {
         per_page: params?.perPage,
       }),
 
-    approveTemplate: (id: string, notes?: string) =>
-      client.post(`/moderation/queue/${encodeURIComponent(id)}/approve`, { notes }),
+    approveTemplate: (id: string, notes?: string, expectedVersion?: number) =>
+      client.post(`/moderation/queue/${encodeURIComponent(id)}/approve`, { notes, expectedVersion }),
 
-    rejectTemplate: (id: string, notes?: string) =>
-      client.post(`/moderation/queue/${encodeURIComponent(id)}/reject`, { notes }),
+    rejectTemplate: (id: string, notes?: string, expectedVersion?: number) =>
+      client.post(`/moderation/queue/${encodeURIComponent(id)}/reject`, { notes, expectedVersion }),
 
     // Audit --------------------------------------------------------------
     /** Moderation-scoped audit list (audit_log.rs — page/per_page only; the
