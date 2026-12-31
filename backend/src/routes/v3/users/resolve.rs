@@ -4,7 +4,6 @@
 //! Lets clients accept human-friendly usernames in template access lists
 //! (whitelist / blocklist / co-editors) and convert them to the UUIDs the ACL
 //! stores. Authenticated to avoid anonymous user-enumeration.
-use crate::http_error::ResultExt;
 
 use axum::{Json, extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};

@@ -20,7 +20,7 @@
     "test:backend": "cargo test --manifest-path backend/Cargo.toml",
     "test:backend:live": "cargo test --manifest-path backend/Cargo.toml -- --ignored",
     "test:all": "bun scripts/test.ts --backend",
-    "openapi": "bun scripts/gen-openapi.ts",
+    "openapi": "bun scripts/gen-docs.ts --check",
     "docs": "bun scripts/gen-docs.ts",
     "icons": "bun scripts/gen-icons-preview.ts"
   },

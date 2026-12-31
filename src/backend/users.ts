@@ -34,7 +34,7 @@ export function buildUsersApi(client: BackendClient) {
     uploadAvatar: (file: File | Blob) => {
       const fd = new FormData();
       fd.append("file", file);
-      return client.post<{ ok?: boolean; url?: string }>("/users/me/avatar", fd);
+      return client.post<{ ok: boolean; avatarUrl: string; message: string }>("/users/me/avatar", fd);
     },
 
     /** @deprecated legacy V1 base64 upload; use {@link uploadAvatar}. */

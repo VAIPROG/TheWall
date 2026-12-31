@@ -115,3 +115,34 @@ pub async fn health_check(State(state): State<AppState>) -> impl IntoResponse {
         database,
     }))
 }
+
+#[derive(Serialize)]
+pub struct SiteInfo {
+    id: &'static str,
+    label: &'static str,
+    origin: &'static str,
+    login_supported: bool,
+}
+
+pub async fn sites() -> Json<[SiteInfo; 2]> {
+    use crate::sites::{FILIANISLOST, WPLACE};
+    Json([FILIANISLOST, WPLACE].map(|site| SiteInfo {
+        id: site.source.as_str(),
+        label: site.label,
+        origin: site.api_base,
+        login_supported: site.source.supports_login(),
+    }))
+}
+
+#[tokio::test]
+async fn site_origins_resolve_to_their_own_login_policy() {
+    use crate::sites::Source;
+    let Json(entries) = sites().await;
+    for entry in entries {
+        let host = entry.origin.strip_prefix("https://").unwrap();
+        let source = Source::parse(&format!(" WWW.{host}. ")).unwrap();
+        assert_eq!(source.as_str(), entry.id);
+        assert_eq!(entry.login_supported, source == Source::Filianislost);
+        assert!(Source::parse(&format!("{host}.example")).is_none());
+    }
+}

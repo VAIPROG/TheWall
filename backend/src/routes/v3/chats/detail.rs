@@ -159,30 +159,25 @@ async fn build_participants_and_viewer(
                 })),
             };
 
-            let ids = vec![a, b];
-            let rows = sqlx::query_as::<_, (Uuid, String, Option<String>, Option<String>)>(
-                "SELECT u.id, u.username, u.display_name, a.image \
+            let ids = [a, b];
+            let rows = sqlx::query_as::<_, (Uuid, String, Option<String>, Option<String>, Option<Uuid>)>(
+                "SELECT u.id, u.username, u.display_name, a.image, r.last_read_message_id \
                  FROM users u LEFT JOIN avatars a ON a.user_id = u.id \
+                 LEFT JOIN chat_reads r ON r.account_id = u.id AND r.chat_id = $2 \
                  WHERE u.id = ANY($1)",
             )
-            .bind(&ids)
+            .bind(&ids[..])
+            .bind(chat.id)
             .fetch_all(pool)
             .await
             .or_500()?;
 
-            let mut participants = Vec::new();
-            for (uid, username, display_name, avatar_url) in rows {
-                let last_read: Option<Uuid> = sqlx::query_scalar::<_, Option<Uuid>>(
-                    "SELECT last_read_message_id FROM chat_reads \
-                     WHERE chat_id = $1 AND account_id = $2",
-                )
-                .bind(chat.id)
-                .bind(uid)
-                .fetch_optional(pool)
-                .await
-                .or_500()?
-                .flatten();
-
+            let mut participants = Vec::with_capacity(rows.len());
+            let mut viewer_last_read = None;
+            for (uid, username, display_name, avatar_url, last_read) in rows {
+                if uid == viewer_id {
+                    viewer_last_read = last_read;
+                }
                 participants.push(ParticipantView {
                     user_id: uid,
                     username,
@@ -195,17 +190,6 @@ async fn build_participants_and_viewer(
                     is_muted: false,
                 });
             }
-
-            let viewer_last_read: Option<Uuid> = sqlx::query_scalar::<_, Option<Uuid>>(
-                "SELECT last_read_message_id FROM chat_reads \
-                 WHERE chat_id = $1 AND account_id = $2",
-            )
-            .bind(chat.id)
-            .bind(viewer_id)
-            .fetch_optional(pool)
-            .await
-            .or_500()?
-            .flatten();
 
             let viewer = ChatViewerContext {
                 role: None,

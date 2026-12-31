@@ -112,3 +112,19 @@ console.log("palette-lut.test.ts: batch quantize OK");
 console.log("palette-lut.test.ts: determinism OK");
 
 console.log("palette-lut.test.ts: all assertions passed");
+
+// Each high-nibble combination must yield the same bytes on both storage paths.
+{
+  const aligned = new Uint8ClampedArray(4096 * 4);
+  for (let k = 0; k < 4096; ++k) {
+    aligned.set([k >> 4, k & 240, (k & 15) << 4, 255], k * 4);
+  }
+  const storage = new Uint8ClampedArray(aligned.length + 2).fill(42);
+  const unaligned = storage.subarray(1, -1);
+  unaligned.set(aligned);
+  quantizeBuffer(aligned);
+  quantizeBuffer(unaligned);
+  assert.deepStrictEqual(unaligned, aligned);
+  assert.strictEqual(storage[0], 42);
+  assert.strictEqual(storage.at(-1), 42);
+}

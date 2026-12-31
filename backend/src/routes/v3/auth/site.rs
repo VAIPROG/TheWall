@@ -27,7 +27,7 @@ pub async fn site(
     // 1. Resolve the named site. Unknown → 400; recognised-but-not-verifiable
     //    (wplace today) → 501.
     let source = Source::parse(&body.site).ok_or(StatusCode::BAD_REQUEST)?;
-    if matches!(source, Source::Wplace) {
+    if !source.supports_login() {
         return Err(StatusCode::NOT_IMPLEMENTED);
     }
     let src = source.as_str();

@@ -415,9 +415,6 @@ paths:
   /chats:
     $ref: "./paths/chats.yaml#/Chats"
 
-  /chats/global:
-    $ref: "./paths/chats.yaml#/GlobalChat"
-
   /chats/global/modmail:
     $ref: "./paths/chats.yaml#/GlobalModmail"
 
@@ -626,6 +623,9 @@ paths:
   # ════════════════════════════════════════════════════════════════════
   # META
   # ════════════════════════════════════════════════════════════════════
+
+  /sites:
+    $ref: "./paths/meta.yaml#/Sites"
 
   /meta:
     $ref: "./paths/meta.yaml#/Meta"

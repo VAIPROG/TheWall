@@ -33,3 +33,6 @@ import { isAllowedOnDomain, domainsOf } from "../../src/domain-guard";
 }
 
 console.log("domain-guard: OK");
+
+assert(isAllowedOnDomain(["*.WPLACE.LIVE."], "maps.wplace.live."));
+assert(!isAllowedOnDomain(["wplace.live"], "wplace.live.example."));

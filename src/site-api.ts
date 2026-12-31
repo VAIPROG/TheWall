@@ -3,6 +3,8 @@ import { log } from "./log";
 import { errMsg } from "./helpers";
 
 export function siteToken(): string | null {
+  // WPlace has no supported token verifier. Never forward another origin’s credentials.
+  if (typeof location === "undefined" || location.origin !== SITE) return null;
   return localStorage.getItem("auth-token");
 }
 

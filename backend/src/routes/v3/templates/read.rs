@@ -35,10 +35,9 @@ pub async fn get(
     headers: HeaderMap,
 ) -> Result<Response, (StatusCode, String)> {
     let user_id = access.context.user_id;
-    let has_password = access.context.password.is_some();
 
     // First attempt: full visibility (scope + whitelist/blocklist + co-editors)
-    // + optional password flag. `$2` = the caller's user id. Global staff
+    // `$2` = the caller's user id. Global staff
     // bypass the blocklist/whitelist entirely.
     let privileged = super::acl::is_privileged(&state.pool, user_id).await;
     let visibility = super::acl::view_sql(2, privileged);

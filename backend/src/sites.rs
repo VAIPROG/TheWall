@@ -29,10 +29,18 @@ impl Source {
             Source::Wplace => "wplace",
         }
     }
+    pub fn supports_login(self) -> bool {
+        matches!(self, Self::Filianislost)
+    }
     pub fn parse(s: &str) -> Option<Source> {
-        match s.to_ascii_lowercase().as_str() {
-            "filianislost" | "fillianislost" | "filian" | "wall" => Some(Source::Filianislost),
-            "wplace" | "wplace.live" => Some(Source::Wplace),
+        match s.trim().trim_end_matches('.').to_ascii_lowercase().as_str() {
+            "filianislost.com"
+            | "www.filianislost.com"
+            | "filianislost"
+            | "fillianislost"
+            | "filian"
+            | "wall" => Some(Source::Filianislost),
+            "www.wplace.live" | "wplace" | "wplace.live" => Some(Source::Wplace),
             _ => None,
         }
     }
@@ -85,10 +93,6 @@ pub fn config_for(source: Source) -> &'static SiteConfig {
     }
 }
 
-// NOTE: the verification machinery below is currently UNUSED — routes/auth.rs
-// still carries its own inline filianislost flow. It is kept (allow(dead_code))
-// as the target shape for the multi-site refactor (wplace), at which point
-// auth.rs should switch to sites::verify and drop its duplicate.
 #[allow(dead_code)]
 /// Result of verifying a site token: enough to upsert a user record.
 #[derive(Debug, Clone)]
@@ -163,7 +167,14 @@ struct FilianUser {
 
 #[allow(dead_code)]
 async fn verify_filianislost(site_token: &str) -> Result<VerifiedSiteUser, String> {
-    let client = reqwest::Client::new();
+    static CLIENT: std::sync::LazyLock<Result<reqwest::Client, reqwest::Error>> =
+        std::sync::LazyLock::new(|| {
+            reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+        });
+    let client = CLIENT.as_ref().map_err(|e| format!("client: {e}"))?;
     let r = client
         .get(format!("{}/user/me", FILIANISLOST.api_base))
         .header("Authorization", site_token)

@@ -31,31 +31,6 @@ Chats:
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
 
-GlobalChat:
-  get:
-    tags: [Chats]
-    summary: Get global chat info and recent messages
-    operationId: getGlobalChat
-    description: |
-      Convenience alias — the literal selector `global` is accepted anywhere
-      `{chatId}` is, and resolves to the server-wide global chat (creating it
-      lazily if needed). This is the same handler as `GET /chats/{chatId}`;
-      `/chats/global/messages` works the same way for history and sending.
-    parameters:
-      - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
-    security:
-      - BearerAuth: []
-      - ApiKeyAuth: []
-    responses:
-      "200":
-        description: Global chat info.
-        content:
-          application/json:
-            schema:
-              $ref: "../components/schemas/chats.yaml#/ChatDetail"
-      "401":
-        $ref: "../components/responses/common.yaml#/Unauthorized"
-
 GlobalModmail:
   get:
     tags: [Chats]
@@ -207,28 +182,6 @@ ChatMessages:
         $ref: "../components/responses/common.yaml#/Forbidden"
 
 ChatMessageById:
-  get:
-    tags: [Chats]
-    summary: Get a specific message
-    operationId: getChatMessage
-    parameters:
-      - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
-      - $ref: "../components/parameters/common.yaml#/ChatIdPath"
-      - $ref: "../components/parameters/common.yaml#/MessageIdPath"
-    security:
-      - BearerAuth: []
-      - ApiKeyAuth: []
-    responses:
-      "200":
-        description: Message.
-        content:
-          application/json:
-            schema:
-              $ref: "../components/schemas/chats.yaml#/Message"
-      "401":
-        $ref: "../components/responses/common.yaml#/Unauthorized"
-      "404":
-        $ref: "../components/responses/common.yaml#/NotFound"
   patch:
     tags: [Chats]
     summary: Edit a message

@@ -181,17 +181,15 @@ WALL_TEST_BASE_URL=https://the-wall.vai-rice.space \
 
 ## API documentation
 
-The OpenAPI 3.1 spec is generated from the backend route table in
-`backend/src/main.rs` by `scripts/gen-openapi.ts`:
+Edit the OpenAPI 3.0.3 sources in `openapi/openapi.yml`, `openapi/paths`
+and `openapi/components`. Run `bun run openapi` to bundle them. Before replacing
+`landing/openapi.yaml`, the generator compares HTTP methods and path shapes
+against literal Axum v3 routes in `backend/src/main.rs`. Parameter names,
+payload schemas and authorization rules still need review. Run `bun run docs`
+to also build the standalone ReDoc page.
 
-```sh
-bun run openapi
-```
-
-It writes `spec/openapi.yaml` (source of truth) and `landing/openapi.yaml`
-(served at `/openapi.yaml`, with Swagger UI and Redoc under
-[`/api-docs/`](https://the-wall.vai-rice.space/api-docs/)). Hand-edited path
-blocks survive regeneration; generated stubs are marked `x-generated: true`.
+`GET /api/v3/sites` lists known canvas origins and login availability.
+WPlace has no token verifier. Clients must check `login_supported` before login.
 
 ---
 
@@ -237,7 +235,7 @@ to run, after which `deploy.sh nginx` switches the vhost to HTTPS.
 │   ├── migrations/         SQLx migrations (auto-run at boot)
 │   └── example.env         config template (every key the backend reads)
 ├── landing/              static site (index, me, vai-auth, api-docs/, openapi.yaml)
-├── spec/openapi.yaml     generated API spec (source of truth)
+├── openapi/              OpenAPI source tree
 ├── tests/
 │   ├── extension/          bun assertion scripts
 │   └── backend/            cargo integration tests

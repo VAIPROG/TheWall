@@ -17,10 +17,13 @@ export const PALETTE_RGB: [number, number, number][] = PALETTE.map((h) => {
  * LUT-accelerated quantization
  * ------------------------------------------------------------------------ */
 
-/** 16×16×16 lookup table: quantized (r>>4, g>>4, b>>4) → palette index.
+/** 16×16×16 lookup table: quantized (r>>4, g>>4, b>>4) → packed RGBA.
  *  Built once at module load. Error ≤ 8/255 per channel — imperceptible. */
 const LUT_DIM = 16;
-const LUT = new Uint8Array(LUT_DIM * LUT_DIM * LUT_DIM);
+// Build the table through a byte view so native word writes preserve RGBA
+// order on either endianness. No per-pixel palette array dereference.
+const LUT = new Uint32Array(LUT_DIM ** 3);
+const bytes = new Uint8Array(LUT.buffer);
 {
   const P = PALETTE_RGB;
   for (let ri = 0; ri < LUT_DIM; ri++) {
@@ -36,7 +39,9 @@ const LUT = new Uint8Array(LUT_DIM * LUT_DIM * LUT_DIM);
           const dist = dr * dr + dg * dg + db * db;
           if (dist < bd) { bd = dist; best = j; }
         }
-        LUT[(ri << 8) | (gi << 4) | bi] = best;
+        const offset = ((ri << 8) | (gi << 4) | bi) << 2;
+        bytes.set(P[best], offset);
+        bytes[offset + 3] = 255;
       }
     }
   }
@@ -45,24 +50,22 @@ const LUT = new Uint8Array(LUT_DIM * LUT_DIM * LUT_DIM);
 /** In-place nearest-palette quantization for an ImageData buffer.
  *  O(1) per pixel via 16³ LUT — replaces the O(N×P) brute-force. */
 export function quantizeImageData(d: ImageData): void {
-  const a = d.data;
-  const P = PALETTE_RGB;
-  for (let i = 0; i < a.length; i += 4) {
-    if (a[i + 3] < 128) { a[i + 3] = 0; continue; }
-    const idx = LUT[((a[i] >> 4) << 8) | ((a[i + 1] >> 4) << 4) | (a[i + 2] >> 4)];
-    const p = P[idx];
-    a[i] = p[0]; a[i + 1] = p[1]; a[i + 2] = p[2]; a[i + 3] = 255;
-  }
+  quantizeBuffer(d.data);
 }
 
-/** In-place nearest-palette quantization for a raw Uint8ClampedArray. */
+/** Quantize complete pixels only, including unaligned views of shared buffers. */
 export function quantizeBuffer(a: Uint8ClampedArray): void {
-  const P = PALETTE_RGB;
-  for (let i = 0; i < a.length; i += 4) {
+  const words = a.byteOffset % 4 === 0
+    ? new Uint32Array(a.buffer, a.byteOffset, a.length >>> 2)
+    : null;
+  for (let i = 0; i + 3 < a.length; i += 4) {
     if (a[i + 3] < 128) { a[i + 3] = 0; continue; }
-    const idx = LUT[((a[i] >> 4) << 8) | ((a[i + 1] >> 4) << 4) | (a[i + 2] >> 4)];
-    const p = P[idx];
-    a[i] = p[0]; a[i + 1] = p[1]; a[i + 2] = p[2]; a[i + 3] = 255;
+    const key = ((a[i] >> 4) << 8) | ((a[i + 1] >> 4) << 4) | (a[i + 2] >> 4);
+    if (words) words[i >>> 2] = LUT[key];
+    else {
+      const j = key << 2;
+      a[i] = bytes[j]; a[i + 1] = bytes[j + 1]; a[i + 2] = bytes[j + 2]; a[i + 3] = 255;
+    }
   }
 }
 

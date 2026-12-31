@@ -5,7 +5,7 @@ import { ic } from "./icons";
 import { t, setRemoteDict } from "./i18n";
 import { log } from "./log";
 import { notify, toast } from "./notify";
-import { siteApi } from "./site-api";
+import { siteApi, siteToken } from "./site-api";
 import { getMe, setMe, getActiveClient, api } from "./backend/index";
 import { overlayData } from "./overlay";
 import { replaceEmotes } from "./emoji";
@@ -329,7 +329,9 @@ export async function backendConnect(): Promise<void> {
   if (!cfg.backendUrl) { await errorDlg("Set backend URL first"); return; }
   try {
     const a = api(client);
-    await a.auth.loginWithSiteToken("filianislost", "");
+    const token = siteToken();
+    if (!token) { await errorDlg("Site login requires an active session on filianislost.com."); return; }
+    await a.auth.loginWithSiteToken("filianislost", token);
     try { setMe(await a.auth.me()); } catch {}
     const btn = $("btn-backend-connect");
     if (btn) btn.textContent = t("disconnect");

@@ -13,9 +13,9 @@ export function isAllowedOnDomain(
   host: string = typeof location !== "undefined" ? location.hostname : "",
 ): boolean {
   if (!domainsWhitelist || domainsWhitelist.length === 0) return true;
-  const h = host.toLowerCase();
+  const h = host.trim().toLowerCase().replace(/\.$/, "");
   return domainsWhitelist.some((d) => {
-    const dd = String(d).trim().toLowerCase().replace(/^\*\./, "");
+    const dd = String(d).trim().toLowerCase().replace(/^\*\./, "").replace(/\.$/, "");
     return dd !== "" && (h === dd || h.endsWith("." + dd));
   });
 }

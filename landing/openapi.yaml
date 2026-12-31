@@ -953,39 +953,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-    delete:
-      tags:
-        - Admins
-      summary: Permanently delete a user
-      operationId: adminDeleteUser
-      description: |
-        Irreversibly removes the user account and all associated data.
-        Requires confirmation in the request body.
-      parameters:
-        - $ref: '#/components/parameters/ClientVersionHeader'
-        - $ref: '#/components/parameters/UserRefPath'
-      security:
-        - BearerAuth: []
-        - ApiKeyAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ConfirmationRequest'
-      responses:
-        '200':
-          description: User deleted.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SuccessMessage'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
   /admin/users/{userRef}/ban:
     post:
       tags:
@@ -1623,72 +1590,14 @@ paths:
           $ref: '#/components/responses/Conflict'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
-    delete:
-      tags:
-        - Users
-      summary: Delete own account
-      operationId: deleteMe
-      description: |
-        Permanently deletes the account and all associated data.
-        Requires confirmation in the request body. Cannot be undone.
-      parameters:
-        - $ref: '#/components/parameters/ClientVersionHeader'
-      security:
-        - BearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ConfirmationRequest'
-      responses:
-        '200':
-          description: Account deleted.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SuccessMessage'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
   /users/me/avatar:
-    get:
-      tags:
-        - Users
-      summary: Get own avatar image
-      operationId: getMyAvatar
-      parameters:
-        - $ref: '#/components/parameters/ClientVersionHeader'
-      security:
-        - BearerAuth: []
-        - ApiKeyAuth: []
-      responses:
-        '200':
-          description: Avatar image.
-          content:
-            image/png:
-              schema:
-                type: string
-                format: binary
-            image/jpeg:
-              schema:
-                type: string
-                format: binary
-            image/webp:
-              schema:
-                type: string
-                format: binary
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-    put:
+    post:
       tags:
         - Users
       summary: Upload or replace avatar
       operationId: uploadMyAvatar
       description: |
-        Accepts PNG, JPEG, WebP, or GIF. Server may resize and optimize.
-        Maximum file size is configurable (default 2 MB).
+        Accepts PNG, JPEG, WebP, or GIF up to 2 MiB. Returns a data URI.
       parameters:
         - $ref: '#/components/parameters/ClientVersionHeader'
       security:
@@ -1712,7 +1621,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessMessage'
+                type: object
+                required:
+                  - ok
+                  - message
+                  - avatarUrl
+                properties:
+                  ok:
+                    type: boolean
+                  message:
+                    type: string
+                  avatarUrl:
+                    type: string
+                    description: Base64 image data URI
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1800,28 +1721,6 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
   /users/me/socials/{connectionId}:
-    get:
-      tags:
-        - Users
-      summary: Get a specific social connection
-      operationId: getMySocialById
-      parameters:
-        - $ref: '#/components/parameters/ClientVersionHeader'
-        - $ref: '#/components/parameters/ConnectionIdPath'
-      security:
-        - BearerAuth: []
-        - ApiKeyAuth: []
-      responses:
-        '200':
-          description: Social connection details.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SocialAccount'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
     patch:
       tags:
         - Users
@@ -3609,31 +3508,6 @@ paths:
                   $ref: '#/components/schemas/ChatSummary'
         '401':
           $ref: '#/components/responses/Unauthorized'
-  /chats/global:
-    get:
-      tags:
-        - Chats
-      summary: Get global chat info and recent messages
-      operationId: getGlobalChat
-      description: |
-        Convenience alias — the literal selector `global` is accepted anywhere
-        `{chatId}` is, and resolves to the server-wide global chat (creating it
-        lazily if needed). This is the same handler as `GET /chats/{chatId}`;
-        `/chats/global/messages` works the same way for history and sending.
-      parameters:
-        - $ref: '#/components/parameters/ClientVersionHeader'
-      security:
-        - BearerAuth: []
-        - ApiKeyAuth: []
-      responses:
-        '200':
-          description: Global chat info.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ChatDetail'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
   /chats/global/modmail:
     get:
       tags:
@@ -3787,29 +3661,6 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
   /chats/{chatId}/messages/{messageId}:
-    get:
-      tags:
-        - Chats
-      summary: Get a specific message
-      operationId: getChatMessage
-      parameters:
-        - $ref: '#/components/parameters/ClientVersionHeader'
-        - $ref: '#/components/parameters/ChatIdPath'
-        - $ref: '#/components/parameters/MessageIdPath'
-      security:
-        - BearerAuth: []
-        - ApiKeyAuth: []
-      responses:
-        '200':
-          description: Message.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Message'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
     patch:
       tags:
         - Chats
@@ -6537,6 +6388,38 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /sites:
+    get:
+      tags:
+        - Meta
+      summary: List known canvas sites and their login capabilities
+      operationId: listSites
+      security: []
+      responses:
+        '200':
+          description: Known sites, including those without token verification.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required:
+                    - id
+                    - label
+                    - origin
+                    - login_supported
+                  properties:
+                    id:
+                      type: string
+                      example: filianislost
+                    label:
+                      type: string
+                    origin:
+                      type: string
+                      format: uri
+                    login_supported:
+                      type: boolean
   /meta:
     get:
       tags:

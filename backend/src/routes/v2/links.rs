@@ -30,7 +30,6 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::Utc;
-use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 use super::achievements;

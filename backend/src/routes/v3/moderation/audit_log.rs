@@ -11,7 +11,6 @@ use axum::{
 };
 use serde::Deserialize;
 use crate::http_error::ResultExt;
-use uuid::Uuid;
 
 use crate::{
     AppState,

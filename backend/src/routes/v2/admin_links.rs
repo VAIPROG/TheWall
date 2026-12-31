@@ -7,7 +7,6 @@ use axum::{
     http::StatusCode,
 };
 use chrono::{DateTime, Utc};
-use crate::http_error::ResultExt;
 use serde::Serialize;
 use sqlx::FromRow;
 use uuid::Uuid;

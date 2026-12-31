@@ -1,4 +1,4 @@
-import { VERSION, __WALLDEV_DEV__ } from "./constants";
+import { SITE, VERSION, __WALLDEV_DEV__ } from "./constants";
 import { errMsg } from "./helpers";
 import { cfg } from "./config";
 import { log } from "./log";
@@ -84,8 +84,8 @@ import { t, pluralize } from "./i18n";
     if (cfg.interceptEvents) WallEvents.startDom();
     if (cfg.wsTap) WallEvents.startWsTap();
     startUpdateChecker();
-    initEmotes().then(() => startSiteChatEmotes());
-    startSiteProfileInject();
+    if (location.origin === SITE) initEmotes().then(() => startSiteChatEmotes());
+    if (location.origin === SITE) startSiteProfileInject();
     startPaintWatch();
     startSignalsCache();
     // Load priority once the overlay layer is mounted (setOverlaySrc /
@@ -160,8 +160,9 @@ import { t, pluralize } from "./i18n";
   }
 
   async function autoAttachBackend(): Promise<void> {
-    if (!cfg.backendUrl) return;
-    if (!siteToken()) {
+    if (!cfg.backendUrl || location.origin !== SITE) return;
+    const token = siteToken();
+    if (!token) {
       log(
         "AUTO_AUTH",
         "WARN",
@@ -181,14 +182,15 @@ import { t, pluralize } from "./i18n";
           const me = await a.auth.me();
           setMe(me);
           log("AUTO_AUTH", "OK", "session restored");
-        } catch {
+        } catch (error) {
+          if ((error as { status?: number })?.status !== 401) throw error;
           log("AUTO_AUTH", "WARN", "stored token rejected, re-logging in");
           client.setToken("", "");
-          await a.auth.loginWithSiteToken("filianislost", siteToken() || "");
+          await a.auth.loginWithSiteToken("filianislost", token);
           setMe(await a.auth.me());
         }
       } else {
-        await a.auth.loginWithSiteToken("filianislost", siteToken() || "");
+        await a.auth.loginWithSiteToken("filianislost", token);
         setMe(await a.auth.me());
         log("AUTO_AUTH", "OK", "first-time login");
       }

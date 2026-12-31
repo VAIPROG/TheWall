@@ -236,6 +236,7 @@ async fn main() {
         .route("/api/i18n/{lang}", get(routes::i18n::get_lang))
         .route("/api/meta", get(routes::meta::get_meta))
         .route("/api/v3/meta", get(routes::meta::get_meta))
+        .route("/api/v3/sites", get(routes::meta::sites))
         .route("/api/v3/health", get(routes::meta::health_check))
         .route("/api/v3/who-is-the-dev", get(routes::who::who_is_the_dev))
         // --- admin (global admin/owner only) ---------------------------------

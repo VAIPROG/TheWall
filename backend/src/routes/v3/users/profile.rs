@@ -55,13 +55,10 @@ pub async fn get_me(
     .await
     .or_500()?;
 
-    let api_key_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM api_keys WHERE user_id = $1")
-        .bind(auth.user_id)
-        .fetch_one(&state.pool)
-        .await
-        .or_500()?;
-
-    let block_list_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_blocks WHERE blocker_id = $1")
+    let (api_key_count, block_list_count): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM api_keys WHERE user_id = $1),
+                (SELECT COUNT(*) FROM user_blocks WHERE blocker_id = $1)",
+    )
         .bind(auth.user_id)
         .fetch_one(&state.pool)
         .await

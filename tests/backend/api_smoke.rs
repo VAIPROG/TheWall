@@ -85,3 +85,16 @@ fn me_links_requires_auth() {
         "links status without Authorization must be 401/403, got {s}"
     );
 }
+
+#[test]
+#[ignore = "needs a running backend (see module docs)"]
+fn sites_expose_login_capabilities_without_auth() {
+    let response = client().get(format!("{}/api/v3/sites", base())).send().unwrap();
+    assert_eq!(response.status(), 200);
+    let sites = response.json::<serde_json::Value>().unwrap();
+    let entries = sites.as_array().unwrap();
+    for (id, enabled) in [("filianislost", true), ("wplace", false)] {
+        let site = entries.iter().find(|entry| entry["id"] == id).unwrap();
+        assert_eq!(site["login_supported"], enabled);
+    }
+}

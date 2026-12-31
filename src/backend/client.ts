@@ -165,11 +165,14 @@ export class BackendClient {
           ? (next.body as FormData)
           : JSON.stringify(next.body);
 
+    next.signal?.throwIfAborted();
+    const method = (next.method || "GET").toUpperCase();
+    // A failed response does not prove that a write was never committed.
+    const canRetry = (method === "GET" || method === "HEAD") && _attempt < RETRY_LIMIT;
     const ctrl = new AbortController();
-    const timer = window.setTimeout(() => ctrl.abort("ERR_TIMEOUT"), TIMEOUT_MS);
-    if (next.signal) {
-      next.signal.addEventListener("abort", () => ctrl.abort(), { once: true });
-    }
+    const cancel = () => ctrl.abort();
+    const timer = window.setTimeout(cancel, TIMEOUT_MS);
+    next.signal?.addEventListener("abort", cancel, { once: true });
 
     let r: Response;
     try {
@@ -180,10 +183,10 @@ export class BackendClient {
         signal: ctrl.signal,
       });
     } catch (e: any) {
-      clearTimeout(timer);
+      next.signal?.throwIfAborted();
       const isAbort = e?.name === "AbortError" || /timeout/i.test(String(e?.message));
       const retriable = isAbort || /failed to fetch|network/i.test(String(e?.message || e));
-      if (retriable && _attempt < RETRY_LIMIT) {
+      if (retriable && canRetry) {
         const backoff = 200 * (1 << _attempt);
         await new Promise((res) => setTimeout(res, backoff));
         return this.req(init, _retry, _attempt + 1);
@@ -195,12 +198,13 @@ export class BackendClient {
       throw await this.applyErrorInterceptors(err, init.path);
     } finally {
       clearTimeout(timer);
+      next.signal?.removeEventListener("abort", cancel);
     }
 
-    if (r.status === 401 && !_retry && this.backend.refreshToken) {
+    if (r.status === 401 && !next.noAuth && !_retry && this.backend.refreshToken) {
       if (await this.refresh()) return this.req(init, true, 0);
     }
-    if (r.status >= 500 && _attempt < RETRY_LIMIT) {
+    if (r.status >= 500 && canRetry) {
       const backoff = 200 * (1 << _attempt);
       await new Promise((res) => setTimeout(res, backoff));
       return this.req(init, _retry, _attempt + 1);

@@ -102,70 +102,13 @@ UsersMe:
         $ref: "../components/responses/common.yaml#/Conflict"
       "422":
         $ref: "../components/responses/common.yaml#/UnprocessableEntity"
-  delete:
-    tags: [Users]
-    summary: Delete own account
-    operationId: deleteMe
-    description: |
-      Permanently deletes the account and all associated data.
-      Requires confirmation in the request body. Cannot be undone.
-    parameters:
-      - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
-    security:
-      - BearerAuth: []
-    requestBody:
-      required: true
-      content:
-        application/json:
-          schema:
-            $ref: "../components/schemas/admins.yaml#/ConfirmationRequest"
-    responses:
-      "200":
-        description: Account deleted.
-        content:
-          application/json:
-            schema:
-              $ref: "../components/schemas/common.yaml#/SuccessMessage"
-      "401":
-        $ref: "../components/responses/common.yaml#/Unauthorized"
-
 UsersMeAvatar:
-  get:
-    tags: [Users]
-    summary: Get own avatar image
-    operationId: getMyAvatar
-    parameters:
-      - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
-    security:
-      - BearerAuth: []
-      - ApiKeyAuth: []
-    responses:
-      "200":
-        description: Avatar image.
-        content:
-          image/png:
-            schema:
-              type: string
-              format: binary
-          image/jpeg:
-            schema:
-              type: string
-              format: binary
-          image/webp:
-            schema:
-              type: string
-              format: binary
-      "401":
-        $ref: "../components/responses/common.yaml#/Unauthorized"
-      "404":
-        $ref: "../components/responses/common.yaml#/NotFound"
-  put:
+  post:
     tags: [Users]
     summary: Upload or replace avatar
     operationId: uploadMyAvatar
     description: |
-      Accepts PNG, JPEG, WebP, or GIF. Server may resize and optimize.
-      Maximum file size is configurable (default 2 MB).
+      Accepts PNG, JPEG, WebP, or GIF up to 2 MiB. Returns a data URI.
     parameters:
       - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
     security:
@@ -188,7 +131,12 @@ UsersMeAvatar:
         content:
           application/json:
             schema:
-              $ref: "../components/schemas/common.yaml#/SuccessMessage"
+              type: object
+              required: [ok, message, avatarUrl]
+              properties:
+                ok: { type: boolean }
+                message: { type: string }
+                avatarUrl: { type: string, description: Base64 image data URI }
       "400":
         $ref: "../components/responses/common.yaml#/BadRequest"
       "401":
@@ -275,27 +223,6 @@ UsersMeSocials:
         $ref: "../components/responses/common.yaml#/Conflict"
 
 UsersMeSocialById:
-  get:
-    tags: [Users]
-    summary: Get a specific social connection
-    operationId: getMySocialById
-    parameters:
-      - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
-      - $ref: "../components/parameters/common.yaml#/ConnectionIdPath"
-    security:
-      - BearerAuth: []
-      - ApiKeyAuth: []
-    responses:
-      "200":
-        description: Social connection details.
-        content:
-          application/json:
-            schema:
-              $ref: "../components/schemas/users.yaml#/SocialAccount"
-      "401":
-        $ref: "../components/responses/common.yaml#/Unauthorized"
-      "404":
-        $ref: "../components/responses/common.yaml#/NotFound"
   patch:
     tags: [Users]
     summary: Update social connection settings

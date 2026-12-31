@@ -22,7 +22,8 @@
  *   bun run docs
  */
 
-import { existsSync, statSync } from "node:fs";
+import { verifyBundle } from "./gen-openapi";
+import { existsSync, statSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -77,9 +78,14 @@ if (lint.ok) {
 }
 
 // 2. Bundle the multi-file tree into the single file the viewers load.
-const bundle = run(["bunx", REDOCLY, "bundle", SPEC, "-o", BUNDLE]);
-if (!bundle.ok || !existsSync(BUNDLE)) {
-  fail("bundle failed", bundle.out);
+const staged = join(root, "landing", ".openapi-" + process.pid + ".yaml");
+try {
+  const bundle = run(["bunx", REDOCLY, "bundle", SPEC, "-o", staged]);
+  if (!bundle.ok || !existsSync(staged)) throw Error(bundle.out);
+  verifyBundle(staged);
+  renameSync(staged, BUNDLE);
+} finally {
+  rmSync(staged, { force: true });
 }
 console.log(`  ✔ bundled → ${rel(BUNDLE)} (${sizeKb(BUNDLE)})`);
 

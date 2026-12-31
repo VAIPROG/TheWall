@@ -15,7 +15,7 @@
     "https://filianislost.com/*",
     "https://ws.filianislost.com/*",
     "https://wplace.live/*",
-    "https://backend.wplace.live/",
+    "https://backend.wplace.live/*",
     "https://maps.wplace.live/*"
   ],
   "background": { "service_worker": "background.js" },

@@ -2,7 +2,7 @@
 # META — Server info, health, easter egg
 # ══════════════════════════════════════════════════════════════════════
 #
-# These three endpoints are registered OUTSIDE the authenticated V3 router:
+# These endpoints are registered OUTSIDE the authenticated V3 router:
 # they are fully public, require no Authorization header and no
 # X-ClientVersion-TheWallDev-API header. Field names are snake_case (they
 # predate the camelCase V3 convention).
@@ -192,3 +192,25 @@ WhoIsTheDev:
           text/html:
             schema:
               type: string
+
+Sites:
+  get:
+    tags: [Meta]
+    summary: List known canvas sites and their login capabilities
+    operationId: listSites
+    security: []
+    responses:
+      "200":
+        description: Known sites, including those without token verification.
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: object
+                required: [id, label, origin, login_supported]
+                properties:
+                  id: { type: string, example: filianislost }
+                  label: { type: string }
+                  origin: { type: string, format: uri }
+                  login_supported: { type: boolean }
