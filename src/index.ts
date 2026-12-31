@@ -1,3 +1,4 @@
+import { refreshTemplates } from "./ui/templates/shell";
 import { SITE, VERSION, __WALLDEV_DEV__ } from "./constants";
 import { errMsg } from "./helpers";
 import { cfg } from "./config";
@@ -13,14 +14,11 @@ import { siteToken } from "./site-api";
 import {
   syncProfile,
   refreshNotifications,
-  startChatPolling,
   startNotifPolling,
   startAnnouncementPolling,
   loadAnnouncements,
-  loadTemplates,
-  loadPublicTemplates,
 } from "./data";
-import { errorDlg, confirmDlg, promptDlg, infoDlg } from "./dialog";
+import { errorDlg, confirmDlg, promptDlg } from "./dialog";
 import { initEmotes } from "./emoji";
 import { startSiteChatEmotes } from "./site-chat-emotes";
 import { startSiteProfileInject } from "./site-profile-inject";
@@ -160,18 +158,10 @@ import { t, pluralize } from "./i18n";
   }
 
   async function autoAttachBackend(): Promise<void> {
-    if (!cfg.backendUrl || location.origin !== SITE) return;
-    const token = siteToken();
-    if (!token) {
-      log(
-        "AUTO_AUTH",
-        "WARN",
-        "no site token — login on filianislost.com first",
-      );
-      return;
-    }
     const client = getActiveClient();
-    if (!client) return;
+    if (!client?.enabled || !client.url) return;
+    const token = siteToken();
+    if (!client.token && !token) return;
     const a = api(client);
     try {
       // Try to use existing token; if it fails (401), re-login. The client
@@ -186,10 +176,13 @@ import { t, pluralize } from "./i18n";
           if ((error as { status?: number })?.status !== 401) throw error;
           log("AUTO_AUTH", "WARN", "stored token rejected, re-logging in");
           client.setToken("", "");
+          client.setMe(undefined);
+          setMe(undefined);
+          if (!token) return;
           await a.auth.loginWithSiteToken("filianislost", token);
           setMe(await a.auth.me());
         }
-      } else {
+      } else if (token) {
         await a.auth.loginWithSiteToken("filianislost", token);
         setMe(await a.auth.me());
         log("AUTO_AUTH", "OK", "first-time login");
@@ -197,11 +190,9 @@ import { t, pluralize } from "./i18n";
       // Refresh UI state
       syncProfile();
       loadAnnouncements();
-      loadTemplates();
-      loadPublicTemplates();
+      refreshTemplates();
       loadNotifications();
       refreshNotifications();
-      startChatPolling();
       startNotifPolling();
       startMailPolling();
       // The unified inbox watcher (kind-aware: alerts → popup, news → toast)

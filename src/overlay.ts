@@ -1,4 +1,4 @@
-import { cfg, saveCfg } from "./config";
+import { cfg } from "./config";
 import {
   SEL,
   WALL_W,
@@ -9,7 +9,7 @@ import {
 } from "./constants";
 import { $ } from "./helpers";
 import { log } from "./log";
-import { screenToCanvas, canvasToScreen, mainCanvas, canvasContainer } from "./coords";
+import { screenToCanvas, mainCanvas, canvasContainer } from "./coords";
 import { readWallRegion } from "./overlay-region";
 import { colorClose } from "./template-diff";
 import { visibleWallRect, cullTemplateRect, type Rect } from "./viewport-cull";
@@ -26,7 +26,6 @@ import {
 export type AnimSource =
   | { kind: "charity"; template: AnimatedTemplate }
   | { kind: "wall-anim"; config: WallAnimConfig };
-import { toast } from "./notify";
 import { t } from "./i18n";
 import { ic } from "./icons";
 import { quantizeImageData, PALETTE, PALETTE_RGB } from "./palette";
@@ -72,7 +71,6 @@ let _animTimer: number | null = null;
 let _diffBuf: Uint8ClampedArray | null = null;
 
 let _lastSvgUrl: string | null = null;
-let _lastSvgData: string | null = null;
 
 // Кэш DOM-элементов для предотвращения Layout Thrashing в hot path
 let _elCoordX: HTMLInputElement | null = null;
@@ -536,7 +534,6 @@ function renderTemplateSvg(
   if (_lastSvgUrl) URL.revokeObjectURL(_lastSvgUrl);
   const blob = new Blob([svg], { type: "image/svg+xml" });
   _lastSvgUrl = URL.createObjectURL(blob);
-  _lastSvgData = svg;
   return _lastSvgUrl;
 }
 

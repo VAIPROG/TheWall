@@ -776,10 +776,10 @@ TemplateVerify:
       Submit a moderation decision (approve or reject) for a template.
 
       **Authorization**
-      - Global moderator+ may verify any template regardless of scope.
+      - Global admin or owner may verify any template regardless of scope.
       - Clan moderator+ of the template's clan may verify clan-scoped templates
         in their clan only. Attempting to verify a public or private template
-        without global moderator+ returns `403 Forbidden`.
+        without global administrator privileges returns `403 Forbidden`.
 
       **Effect**
       - `approve` → sets `status: approved`, records `verifiedBy` and `verifiedAt`.
@@ -815,5 +815,7 @@ TemplateVerify:
         $ref: "../components/responses/common.yaml#/Forbidden"
       "404":
         $ref: "../components/responses/common.yaml#/NotFound"
+      "409":
+        description: Template changed after review. Reload before submitting a new decision.
       "429":
         $ref: "../components/responses/common.yaml#/TooManyRequests"

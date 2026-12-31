@@ -55,7 +55,6 @@ console.log("kit-primitives.test.ts: button icon+attrs OK");
     "grid",
   );
   assert.ok(seg.includes('data-seg="grid"'), "value attr");
-  const gridOn = /data-seg="grid"[^>]*class="is-on"|class="is-on"[^>]*data-seg="grid"/.test(seg);
   // class is rendered before data-seg in our template:
   assert.ok(seg.includes('class="is-on" data-seg="grid"'), "active option is-on");
   assert.ok(seg.includes('class="" data-seg="list"'), "inactive option not on");

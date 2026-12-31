@@ -131,7 +131,7 @@ export function buildChatsApi(client: BackendClient) {
 
     /** Add a reaction to a message. */
     react: (chatId: string, messageId: string, emoji: string) =>
-      client.post(`${chatPath(chatId)}/messages/${encodeURIComponent(messageId)}/reactions`, { emoji }),
+      client.put(`${chatPath(chatId)}/messages/${encodeURIComponent(messageId)}/reactions/${encodeURIComponent(emoji)}`),
 
     /** Remove a reaction from a message. */
     unreact: (chatId: string, messageId: string, emoji: string) =>

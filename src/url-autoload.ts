@@ -1,3 +1,5 @@
+import { getActiveClient } from "./backend/index";
+import { isLocalExport } from "./template-links";
 /**
  * URL parameter auto-loader for templates.
  *
@@ -132,11 +134,17 @@ async function tryValue(raw: string): Promise<boolean> {
   // 2. URL — fetch and dispatch.
   if (/^https?:\/\//i.test(raw)) {
     try {
-      log.info("AUTOLOAD", `fetching ${raw}`);
-      const r = await fetch(raw, { cache: "no-store" });
+      const client = getActiveClient();
+      const headers = new Headers();
+      if (client?.token && isLocalExport(raw, client.url)) {
+        headers.set("Authorization", "Bearer " + client.token);
+        headers.set("X-ClientVersion-TheWallDev-API", "3");
+      }
+      const r = await fetch(raw, { cache: "no-store", headers, credentials: "omit",
+        redirect: headers.has("Authorization") ? "error" : "follow" });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const j = await r.json();
-      return await applyParsedJson(j, raw);
+      return await applyParsedJson(j, new URL(raw).hostname);
     } catch (e: any) {
       toast("Auto-load failed", e?.message || String(e));
       log.warn("AUTOLOAD", `URL fetch failed: ${errMsg(e)}`);
@@ -177,7 +185,6 @@ export async function maybeAutoloadFromUrl(): Promise<boolean> {
 
   const tw = params.get(PARAM);
   if (tw) {
-    log.info("AUTOLOAD", `the_wall_dev=${tw.slice(0, 80)}…`);
     stripParam(PARAM);
     try {
       return await tryValue(tw);
@@ -189,7 +196,6 @@ export async function maybeAutoloadFromUrl(): Promise<boolean> {
 
   const charity = params.get(CHARITY_PARAM);
   if (charity) {
-    log.info("AUTOLOAD", `charity=${charity.slice(0, 80)}…`);
     try {
       return await tryValue(charity);
     } catch (e: any) {

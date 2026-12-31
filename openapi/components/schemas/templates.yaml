@@ -464,6 +464,9 @@ Template:
     - updatedAt
     - document
   properties:
+    canVerify:
+      type: boolean
+      description: Whether the current viewer may approve or reject this template. Returned on detail reads.
     id:
       type: string
       format: uuid
@@ -794,6 +797,9 @@ TemplateVerifyRequest:
   required:
     - decision
   properties:
+    expectedVersion:
+      type: integer
+      description: Version reviewed by the moderator. A stale decision returns HTTP 409.
     decision:
       type: string
       enum:

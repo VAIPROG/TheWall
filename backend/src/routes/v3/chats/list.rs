@@ -20,6 +20,7 @@ use super::resolve::can_access_chat;
 
 #[derive(Debug, Deserialize)]
 pub struct ChatListQuery {
+    #[serde(alias = "clanId")]
     pub clan_id: Option<uuid::Uuid>,
 }
 
@@ -32,79 +33,29 @@ pub async fn list_chats(
     State(state): State<AppState>,
     Query(q): Query<ChatListQuery>,
 ) -> Result<Json<Vec<ChatSummaryView>>, (StatusCode, String)> {
-    let mut chats: Vec<ChatV3> = Vec::new();
-
-    // Always include the global chat.
-    let global: Vec<ChatV3> = sqlx::query_as(
-        "SELECT id, type, clan_id, dm_key, topic, slowmode_seconds, created_at, opener_id \
-         FROM chats WHERE type = 'global'",
-    )
-    .fetch_all(&state.pool)
-    .await
-    .or_500()?;
-    chats.extend(global);
-
-    // Clan chats the user is a member of.
-    let clan_chats: Vec<ChatV3> = if let Some(cid) = q.clan_id {
-        sqlx::query_as(
-            "SELECT c.id, c.type, c.clan_id, c.dm_key, c.topic, c.slowmode_seconds, c.created_at, c.opener_id \
-             FROM chats c \
-             JOIN clan_memberships m ON m.clan_id = c.clan_id \
-             WHERE c.type = 'clan' AND c.clan_id = $1 \
-               AND m.user_id = $2 AND m.active = TRUE",
-        )
-        .bind(cid)
-        .bind(auth.user_id)
-        .fetch_all(&state.pool)
-        .await
-        .or_500()?
-    } else {
-        sqlx::query_as(
-            "SELECT c.id, c.type, c.clan_id, c.dm_key, c.topic, c.slowmode_seconds, c.created_at, c.opener_id \
-             FROM chats c \
-             JOIN clan_memberships m ON m.clan_id = c.clan_id \
-             WHERE c.type = 'clan' AND m.user_id = $1 AND m.active = TRUE",
-        )
-        .bind(auth.user_id)
-        .fetch_all(&state.pool)
-        .await
-        .or_500()?
-    };
-    chats.extend(clan_chats);
-
-    // DM chats where the user is one of the two participants. `dm_key` is the
-    // canonical "min:max" uuid pair, so match the caller exactly on either
-    // side. (The previous version compared against `dm_key_for(user, nil)` —
-    // a key that only a DM with the nil uuid could ever have, so users' DM
-    // threads never appeared in this list.)
-    let uid_str = auth.user_id.to_string();
-    let dm_chats: Vec<ChatV3> = sqlx::query_as(
-        "SELECT id, type, clan_id, dm_key, topic, slowmode_seconds, created_at, opener_id \
-         FROM chats \
-         WHERE type = 'dm' \
-           AND (split_part(dm_key, ':', 1) = $1 OR split_part(dm_key, ':', 2) = $1)"
-    )
-    .bind(&uid_str)
-    .fetch_all(&state.pool)
-    .await
-    .or_500()?;
-    chats.extend(dm_chats);
-
-    // Modmail thread for the caller.
-    let modmail: Vec<ChatV3> = sqlx::query_as(
-        "SELECT id, type, clan_id, dm_key, topic, slowmode_seconds, created_at, opener_id \
-         FROM chats WHERE type = 'modmail' AND opener_id = $1",
+    // EXISTS keeps each chat unique and enforces active membership in the same
+    // snapshot. Only include the caller's own modmail in their personal inbox.
+    let chats: Vec<ChatV3> = sqlx::query_as(
+        r#"SELECT c.id, c.type, c.clan_id, c.dm_key, c.topic, c.slowmode_seconds,
+                  c.created_at, c.opener_id
+           FROM chats c
+           WHERE c.type = 'global'
+              OR (c.type = 'modmail' AND c.opener_id = $1)
+              OR (c.type = 'clan' AND ($2::uuid IS NULL OR c.clan_id = $2)
+                  AND EXISTS (SELECT 1 FROM clan_memberships m
+                              WHERE m.clan_id = c.clan_id AND m.user_id = $1 AND m.active))
+              OR (c.type = 'dm' AND ($1::uuid)::text IN
+                  (split_part(c.dm_key, ':', 1), split_part(c.dm_key, ':', 2)))"#,
     )
     .bind(auth.user_id)
+    .bind(q.clan_id)
     .fetch_all(&state.pool)
     .await
     .or_500()?;
-    chats.extend(modmail);
-
-    // Filter to chats the caller can actually access.
-    let mut accessible = Vec::new();
+    let mut accessible = Vec::with_capacity(chats.len());
     for chat in chats {
-        if can_access_chat(&state.pool, auth.user_id, &chat).await? {
+        // Reject malformed DM keys with the same parser as the detail route.
+        if chat.chat_type != "dm" || can_access_chat(&state.pool, auth.user_id, &chat).await? {
             accessible.push(chat);
         }
     }
@@ -140,6 +91,7 @@ pub async fn list_chats(
         b.last_message_at
             .cmp(&a.last_message_at)
             .then_with(|| b.created_at.cmp(&a.created_at))
+            .then_with(|| b.id.cmp(&a.id))
     });
 
     Ok(Json(summaries))

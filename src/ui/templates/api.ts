@@ -1,3 +1,4 @@
+import { canvasLink } from "../../template-links";
 /**
  * V3 template data layer for the Templates super-tab. Thin wrappers over the
  * backend client (`client.get/post/patch/delete` → V3 base `client.url`). No
@@ -48,7 +49,10 @@ export async function listTemplates(chip: Chip, showUnverified = false): Promise
   const p: Record<string, unknown> = { ...listParams(chip, showUnverified) };
   if (p.mine) {
     delete p.mine;
-    if (c.me) p.author = c.me.id; // owner sees all of their own (any scope/status)
+    if (!c.token) return [];
+    const me = c.me ?? (await c.get<{ user: { id: string } }>("/auth/session")).user;
+    if (!me?.id) throw new Error("Session unavailable");
+    p.author = me.id;
   }
   return c.get<TplSummary[]>("/templates", p);
 }
@@ -222,15 +226,5 @@ export function shareLink(
 ): string {
   const c = getActiveClient();
   if (!c) return "";
-  const format = opts.format ?? "wall-dev";
-  const pw = opts.password?.trim() ? `?password=${encodeURIComponent(opts.password.trim())}` : "";
-  const exp = `${c.url}/templates/${encodeURIComponent(id)}/${format}${pw}`;
-  let origin = "";
-  try {
-    origin = new URL(c.url).origin;
-  } catch {
-    origin = "";
-  }
-  const param = format === "charity" ? "charity" : "the_wall_dev";
-  return `${origin}/?${param}=${encodeURIComponent(exp)}`;
+  return canvasLink(location.origin, c.url, id, opts.format ?? "wall-dev", opts.password);
 }

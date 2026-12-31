@@ -133,6 +133,32 @@ pub struct AdminUserUpdate {
     pub telemetry_opt_in: Option<bool>,
 }
 
+fn requested_role(caller: GlobalRole, role: &str) -> Result<GlobalRole, (StatusCode, String)> {
+    let rank = match role {
+        "member" | "user" => GlobalRole::User,
+        "moderator" => GlobalRole::Moderator,
+        "admin" => GlobalRole::Admin,
+        "owner" => GlobalRole::Owner,
+        _ => return Err((StatusCode::BAD_REQUEST, "invalid role".into())),
+    };
+    if !caller.is_admin() || (rank.is_admin() && !caller.is_owner()) {
+        return Err((StatusCode::FORBIDDEN, "insufficient authority for this role".into()));
+    }
+    Ok(rank)
+}
+
+#[test]
+fn global_role_grants() {
+    use GlobalRole::*;
+    for caller in [User, Moderator, Admin, Owner] {
+        for target in [User, Moderator, Admin, Owner] {
+            assert_eq!(requested_role(caller, target.as_str()).is_ok(),
+                caller == Owner || (caller == Admin && target < Admin));
+        }
+    }
+    assert!(requested_role(Owner, "unknown").is_err());
+}
+
 pub async fn admin_update_user(
     auth: AuthUser,
     State(state): State<AppState>,
@@ -142,29 +168,11 @@ pub async fn admin_update_user(
     let caller_role = require_role(&state.pool, auth.user_id, GlobalRole::Admin).await?;
     let target_id = resolve_user_ref(&state.pool, &user_ref, auth.user_id).await?;
 
-    // Normalise + gate role changes like /promote: only the owner may grant
-    // admin/owner, and the stored value is always a canonical global_role.
-    let normalized_role: Option<&'static str> = match body.role.as_deref() {
-        None => None,
-        Some(role) => {
-            let new_role = match role {
-                "member" | "user" => GlobalRole::User,
-                "moderator" => GlobalRole::Moderator,
-                "admin" => GlobalRole::Admin,
-                "owner" => GlobalRole::Owner,
-                _ => return Err((StatusCode::BAD_REQUEST, "invalid role".to_string())),
-            };
-            if new_role >= GlobalRole::Admin && caller_role != GlobalRole::Owner {
-                return Err((
-                    StatusCode::FORBIDDEN,
-                    "only owner can grant admin or owner".to_string(),
-                ));
-            }
-            Some(new_role.as_str())
-        }
-    };
+    let normalized_role = body.role.as_deref()
+        .map(|role| requested_role(caller_role, role).map(|rank| rank.as_str()))
+        .transpose()?;
 
-    sqlx::query(
+    let result = sqlx::query(
         "UPDATE users SET
             username = COALESCE($1, username),
             display_name = COALESCE($2, display_name),
@@ -173,7 +181,7 @@ pub async fn admin_update_user(
             preferred_lang = COALESCE($5, preferred_lang),
             telemetry_opt_in = COALESCE($6, telemetry_opt_in),
             updated_at = NOW()
-         WHERE id = $7",
+         WHERE id = $7 AND ($4::text IS NULL OR $8 OR global_role NOT IN ('admin', 'owner'))",
     )
     .bind(body.username.as_deref())
     .bind(body.display_name.as_deref())
@@ -182,9 +190,14 @@ pub async fn admin_update_user(
     .bind(body.lang.as_deref())
     .bind(body.telemetry_opt_in)
     .bind(target_id)
+    .bind(caller_role.is_owner())
     .execute(&state.pool)
     .await
     .or_500()?;
+
+    if result.rows_affected() == 0 {
+        return Err((StatusCode::FORBIDDEN, "only owner can change staff roles".into()));
+    }
 
     let _ = audit::log_action(
         &state.pool,
@@ -405,24 +418,19 @@ pub async fn admin_promote_user(
     let caller_role = require_role(&state.pool, auth.user_id, GlobalRole::Admin).await?;
     let target_id = resolve_user_ref(&state.pool, &user_ref, auth.user_id).await?;
 
-    let new_role = match body.role.as_str() {
-        "member" | "user" => GlobalRole::User,
-        "moderator" => GlobalRole::Moderator,
-        "admin" => GlobalRole::Admin,
-        "owner" => GlobalRole::Owner,
-        _ => return Err((StatusCode::BAD_REQUEST, "invalid role".to_string())),
-    };
+    let new_role = requested_role(caller_role, &body.role)?;
 
-    if new_role >= GlobalRole::Admin && caller_role != GlobalRole::Owner {
-        return Err((StatusCode::FORBIDDEN, "only owner can promote to admin or owner".to_string()));
-    }
-
-    sqlx::query("UPDATE users SET global_role = $1, updated_at = NOW() WHERE id = $2")
+    let result = sqlx::query("UPDATE users SET global_role = $1, updated_at = NOW() WHERE id = $2 AND ($3 OR global_role NOT IN ('admin', 'owner'))")
         .bind(new_role.as_str())
         .bind(target_id)
+        .bind(caller_role.is_owner())
         .execute(&state.pool)
         .await
         .or_500()?;
+
+    if result.rows_affected() == 0 {
+        return Err((StatusCode::FORBIDDEN, "only owner can change staff roles".into()));
+    }
 
     let _ = audit::log_action(
         &state.pool,
@@ -1296,7 +1304,7 @@ pub async fn admin_list_users(
     let total: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM users \
          WHERE ($1::text IS NULL OR username ILIKE $1 OR display_name ILIKE $1 OR external_id ILIKE $1) \
-           AND ($2::text IS NULL OR global_role = $2)",
+           AND ($2::text IS NULL OR global_role = $2 OR ($2 = 'member' AND global_role = 'user'))",
     )
     .bind(&q)
     .bind(&role)
@@ -1310,7 +1318,7 @@ pub async fn admin_list_users(
                   telemetry_opt_in, created_at, updated_at, display_name
              FROM users
             WHERE ($1::text IS NULL OR username ILIKE $1 OR display_name ILIKE $1 OR external_id ILIKE $1)
-              AND ($2::text IS NULL OR global_role = $2)
+              AND ($2::text IS NULL OR global_role = $2 OR ($2 = 'member' AND global_role = 'user'))
             ORDER BY created_at DESC
             LIMIT $3 OFFSET $4"#,
     )

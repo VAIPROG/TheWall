@@ -146,6 +146,7 @@ pub struct TemplateListQueryV3 {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateVerifyRequest {
+    pub expected_version: Option<i32>,
     /// "approve" or "reject"
     pub decision: String,
     pub reason: Option<String>,

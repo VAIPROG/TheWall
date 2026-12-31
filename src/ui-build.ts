@@ -2,7 +2,6 @@ import { $ } from "./helpers";
 import { ic } from "./icons";
 import { t } from "./i18n";
 import { cfg } from "./config";
-import { VERSION } from "./constants";
 import { injectStyle } from "./styles";
 import { applyTheme, applyUiScale, applyCozy, applyPixelIcons, watchSiteTheme } from "./theme";
 import { injectIconFilter } from "./ui/kit/icons";

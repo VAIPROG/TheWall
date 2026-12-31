@@ -46,6 +46,7 @@ export interface PublishHandoff {
   document?: Record<string, unknown>;
   name?: string;
   editId?: string;
+  clanId?: string | null;
   scope?: Scope;
   authorVisibility?: AuthorVisibility;
   access?: PublishAccessPrefill;
@@ -172,7 +173,7 @@ export function publishScreen(handoff?: PublishHandoff): PanelScreen {
             )}</div>
           </div>
           <div id="pub-clan-wrap" style="display:${scope === "clan" ? "block" : "none"}">
-            ${textField("pub-clan", t("tplClanId") || "Clan id (optional)", "", "defaults to your clan")}
+            ${textField("pub-clan", t("tplClanId") || "Clan id (optional)", handoff?.clanId ?? "", "defaults to your clan")}
           </div>
 
           <div style="margin-top:6px">
@@ -232,6 +233,8 @@ export function publishScreen(handoff?: PublishHandoff): PanelScreen {
 
       $("pub-submit")?.addEventListener("click", async () => {
         const btn = $("pub-submit") as HTMLButtonElement | null;
+        if (!btn || btn.disabled) return;
+        const client = getActiveClient();
         const status = $("pub-status");
         const setStatus = (cls: string, msg: string) => {
           if (status) {
@@ -247,7 +250,8 @@ export function publishScreen(handoff?: PublishHandoff): PanelScreen {
         const domains = parseIdList(val("pub-domains"));
         const userRefs = [...new Set([...acclistRefs, ...coURefs])];
 
-        btn?.classList.add("is-working");
+        btn.disabled = true;
+        btn.classList.add("is-working");
         setStatus("muted", t("tplPublishing") || "Working…");
 
         try {
@@ -257,7 +261,6 @@ export function publishScreen(handoff?: PublishHandoff): PanelScreen {
             map = res.resolved;
             if (res.unresolved.length) {
               setStatus("err", (t("tplUnknownUsers") || "Unknown users") + ": " + res.unresolved.join(", "));
-              btn?.classList.remove("is-working");
               return;
             }
           }
@@ -272,7 +275,6 @@ export function publishScreen(handoff?: PublishHandoff): PanelScreen {
             const bad = acclistIds.filter((uid) => uid === meId || coUIds.includes(uid));
             if (bad.length) {
               setStatus("err", t("tplBlocklistSelf") || "The blocklist can't contain you or your co-editors.");
-              btn?.classList.remove("is-working");
               return;
             }
           }
@@ -317,13 +319,15 @@ export function publishScreen(handoff?: PublishHandoff): PanelScreen {
               ...(scope === "clan" && val("pub-clan").trim() ? { clanId: val("pub-clan").trim() } : {}),
               ...(password.trim() ? { accessPassword: password.trim() } : {}),
             };
+            if (!btn.isConnected || client !== getActiveClient()) return;
             await patchTemplate(handoff.editId, patch);
             toast(t("tplSaveChanges") || "Save changes", t("tplSaveOk") || "Changes saved.");
-            openDetail(handoff.editId);
+            if (btn.isConnected && client === getActiveClient()) openDetail(handoff.editId);
           } else {
             const outDoc: Record<string, unknown> = JSON.parse(JSON.stringify(doc));
             const tpls = (outDoc.templates as DocTpl[] | undefined) ?? [];
             if (tpls[0] && name) tpls[0].name = name;
+            if (!btn.isConnected || client !== getActiveClient()) return;
             const res = await createTemplate({
               document: outDoc,
               scope,
@@ -334,6 +338,7 @@ export function publishScreen(handoff?: PublishHandoff): PanelScreen {
               notes,
               contacts: Object.keys(contacts).length ? contacts : undefined,
             });
+            if (!btn.isConnected || client !== getActiveClient()) return;
             const id = res?.template?.id;
             const warn = res?.warnings?.length ? ` (${res.warnings.length} warning(s))` : "";
             toast(t("tplPublishBtn") || "Publish", (t("tplPublishOk") || "Published.") + warn);
@@ -344,7 +349,8 @@ export function publishScreen(handoff?: PublishHandoff): PanelScreen {
           const msg = e instanceof Error ? e.message : String(e);
           setStatus("err", (t("tplPublishFail") || "Failed") + ": " + msg);
         } finally {
-          btn?.classList.remove("is-working");
+          btn.disabled = false;
+          btn.classList.remove("is-working");
         }
       });
     },

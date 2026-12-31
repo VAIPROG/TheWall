@@ -87,48 +87,12 @@ export function buildLegacyApi(client: BackendClient) {
 
     rejectRegion: (id: string) => client.postRoot(`${regionPath(id)}/reject`),
 
-    // V1/V2 classic templates ---------------------------------------------
-    // TODO(v3): superseded by /api/v3/templates.
-    listTemplatesV2: (params?: {
-      scope?: string;
-      status?: string;
-      limit?: number;
-    }) => client.getRoot("/v2/templates", params),
-
-    createTemplateV2: (body: {
-      name: string;
-      x: number;
-      y: number;
-      scale?: number;
-      scope: string;
-      share: string;
-      clan_id?: string;
-      access_password?: string;
-    }) => client.postRoot("/v2/templates", body),
-
+    // Read old shared codes until all historical templates are migrated.
     sharedTemplate: (id: string, pass?: string) =>
       client.getRoot(
         `/v2/templates/${encodeURIComponent(id)}/shared` +
           (pass ? `?pass=${encodeURIComponent(pass)}` : ""),
       ),
-
-    // NOTE: the V2 rich-profile write (`PUT /v2/me/profile`) is retired —
-    // freeform social links now ride PATCH /api/v3/users/me (`socialLinks`),
-    // see backend/users.ts ProfileUpdate + ui/profile-tab.ts.
-
-    pinTemplateV2: (id: string, slot?: number) =>
-      client.postRoot(`/v2/templates/${encodeURIComponent(id)}/pin`, { slot }),
-
-    reportTemplate: (id: string, reason: string) =>
-      client.postRoot(`/templates/${encodeURIComponent(id)}/report`, { reason }),
-
-    approveTemplate: (id: string) =>
-      client.postRoot(`/templates/${encodeURIComponent(id)}/approve`),
-
-    deleteTemplate: (id: string) => client.deleteRoot(`/templates/${encodeURIComponent(id)}`),
-
-    publicTemplates: (status = "approved") =>
-      client.getRoot(`/templates/public?status=${encodeURIComponent(status)}`),
 
     // Relay chat -----------------------------------------------------------
     relayChat: (markdown: string) => client.postRoot("/chat/relay", { markdown }),

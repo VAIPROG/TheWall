@@ -4,7 +4,7 @@
  * Run: bun tests/extension/palette-lut.test.ts
  */
 import assert from "node:assert";
-import { PALETTE, PALETTE_RGB, quantizeBuffer, HEX } from "../../src/palette";
+import { PALETTE_RGB, quantizeBuffer, HEX } from "../../src/palette";
 
 // --- 1. HEX cache correctness ---
 {

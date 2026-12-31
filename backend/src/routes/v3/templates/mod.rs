@@ -24,3 +24,6 @@ pub use read::{get, list};
 pub use report::report_template;
 pub use update::update;
 pub use verify::verify;
+
+#[cfg(test)]
+mod integration;

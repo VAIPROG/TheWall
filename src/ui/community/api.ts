@@ -363,7 +363,8 @@ export function messagesFingerprint(list: Message[]): string {
 export function roleFromMe(
   me: { globalRole?: string; global_role?: string; role?: string } | null | undefined,
 ): string {
-  return String(me?.globalRole || me?.global_role || me?.role || "").toLowerCase();
+  const role = String(me?.globalRole || me?.global_role || me?.role || "").toLowerCase();
+  return role === "mod" ? "moderator" : role;
 }
 
 /** Whether the signed-in user is a global moderator+ (UX gating only — the
@@ -841,4 +842,22 @@ export async function deleteClanBanner(id: string): Promise<void> {
   const c = authedClient();
   if (!c) return;
   await c.delete(`/clans/${encodeURIComponent(id)}/banner`);
+}
+
+/** Clan controls use the same higher-of-two-ranks rule as the server. */
+export function clanRank(role?: string | null): number {
+  switch (role) {
+    case "owner": return 3;
+    case "admin": return 2;
+    case "moderator": case "mod": return 1;
+    case "member": return 0;
+    default: return -1;
+  }
+}
+
+export function assignableRoles(global: string, clan: string | null | undefined, targetRank: number) {
+  const rank = Math.max(clanRank(global), clanRank(clan));
+  return rank >= 2 && rank > targetRank
+    ? ["member", "moderator", "admin"].filter(role => clanRank(role) < rank)
+    : [];
 }

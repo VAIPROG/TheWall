@@ -43,7 +43,6 @@ const FG_YELLOW = "\x1b[38;2;250;204;21m"; // #facc15
 const FG_CYAN = "\x1b[38;2;34;211;238m"; // #22d3ee
 const FG_RED = "\x1b[38;2;248;113;113m"; // #f87171
 const FG_MAGENTA = "\x1b[38;2;217;70;239m"; // #d946ef
-const FG_WHITE = "\x1b[38;2;255;255;255m"; // #ffffff
 
 const ICON = {
   ok: `${FG_GREEN}✔${RESET}`,

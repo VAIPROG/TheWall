@@ -68,8 +68,13 @@ pub async fn get(
         return Err((StatusCode::NOT_FOUND, "not found".into()));
     };
 
+    let can_verify = match user_id {
+        Some(uid) => super::verify::can_verify(&state.pool, uid, &template.scope, template.clan_id)
+            .await.or_500()?,
+        None => false,
+    };
     // ETag: "<id>-v<version>"
-    let etag_value = format!("\"{}-v{}\"", template.id, template.version);
+    let etag_value = format!("\"{}-v{}-{}-{}-{}\"", template.id, template.version, can_verify, privileged, user_id == Some(template.user_id));
 
     // Conditional GET — return 304 if client already has this version.
     if let Some(inm) = headers.get("if-none-match") {
@@ -100,6 +105,7 @@ pub async fn get(
     // already "anon"/null and carries no identity.
     let viewer_is_owner = user_id == Some(template.user_id);
     let mut body = serde_json::to_value(&template).unwrap_or(serde_json::Value::Null);
+    body["canVerify"] = serde_json::Value::Bool(can_verify);
     if !viewer_is_owner && !privileged && super::acl::author_hidden(&template.document) {
         if let Some(obj) = body.as_object_mut() {
             obj.insert("author".into(), serde_json::Value::Null);
@@ -119,7 +125,7 @@ pub async fn list(
     State(state): State<AppState>,
     Query(q): Query<TemplateListQueryV3>,
 ) -> Result<Json<Vec<TemplateSummary>>, (StatusCode, String)> {
-    let limit = q.limit.unwrap_or(50).min(200);
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let user_id = access.context.user_id;
 
     // Light projection — no `document` column in the result. `has_document`
@@ -140,7 +146,7 @@ pub async fn list(
                   name, x, y, scale, scope, status,
                   version, clan_id, verified_at, created_at,
                   (document IS NOT NULL) AS has_document,
-                  COALESCE(jsonb_array_length(document -> 'templates'), 1) AS template_count,
+                  CASE WHEN jsonb_typeof(document -> 'templates') = 'array' THEN jsonb_array_length(document -> 'templates') ELSE 1 END AS template_count,
                   COALESCE(document @? '$.templates[*].layers[*].animation', false) AS animated
              FROM templates
             WHERE ($1::text IS NULL OR scope = $1)
@@ -148,7 +154,7 @@ pub async fn list(
               AND ($3::uuid IS NULL OR user_id = $3)
               AND ($4::timestamptz IS NULL OR created_at < $4)
               AND {visibility}
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT $5"#
     ))
     .bind(q.scope.as_deref())

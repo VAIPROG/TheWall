@@ -8,7 +8,7 @@ import { $, errMsg, noteBox, listRow, growLabel, miniBtn } from "./helpers";
 import { log } from "./log";
 import { toast } from "./notify";
 import { t } from "./i18n";
-import { cfg, saveCfg } from "./config";
+import { cfg } from "./config";
 import { promptDlg, errorDlg, infoDlg } from "./dialog";
 import {
   overlayData,
@@ -38,15 +38,6 @@ function legacyOrThrow() {
   if (!client) throw new Error("backend offline");
   return api(client).legacy;
 }
-function apiRoot(): string {
-  return getActiveClient()?.rootUrl ?? "";
-}
-import {
-  loadTemplates,
-  loadPublicTemplates,
-  loadMyTemplates,
-  setAnimRowsAppender,
-} from "./data";
 import {
   captureRegion,
   captureTemplateRegion,
@@ -209,9 +200,6 @@ async function uploadAnimConfig(): Promise<void> {
         t("animPublishLegend"),
       );
     }
-    if (scope === "clan") void loadTemplates(true);
-    else if (scope === "private") void loadMyTemplates(true);
-    else void loadPublicTemplates(true);
   } catch (e: any) {
     await errorDlg("upload failed: " + errMsg(e));
   }
@@ -413,88 +401,6 @@ async function fixRegion(zone: boolean): Promise<void> {
   await renderProtectLists();
 }
 
-/* --------------------- Templates tab: animated rows ----------------------- */
-
-/**
- * Appends animated-config rows of ONE scope to a Templates-tab list box,
- * below the classic rows data.ts just rendered: preview thumbnail (first
- * frame, served by the backend), name + status, load / approve / delete.
- * Registered with data.ts via setAnimRowsAppender — the per-block "hide
- * animated" checkboxes decide whether the hook fires at all.
- */
-async function appendAnimRows(
-  list: HTMLElement,
-  scope: "public" | "clan" | "private",
-): Promise<void> {
-  if (!getActiveClient()?.on) return;
-  let rows: any[] = [];
-  try {
-    rows = ((await legacyOrThrow().listAnimTemplates()) || []) as any[];
-  } catch {
-    return; // classic rows are already on screen; a failed anim fetch stays quiet
-  }
-  rows = rows.filter((r) => r.scope === scope);
-  const reload = () => {
-    if (scope === "clan") void loadTemplates(true);
-    else if (scope === "private") void loadMyTemplates(true);
-    else void loadPublicTemplates(true);
-  };
-  for (const r of rows.slice(0, 40)) {
-    const row = listRow();
-    const img = document.createElement("img");
-    img.src = `${apiRoot()}/v2/animated/templates/${encodeURIComponent(r.id)}/preview?size=64`;
-    img.style.cssText =
-      "width:32px;height:32px;image-rendering:pixelated;border:1px solid var(--shadow);background:#808080;flex:0 0 32px";
-    img.loading = "lazy";
-    const frames = r.config?.template?.animation?.sheet?.frameCount;
-    const name = growLabel(
-      `🎞 ${r.pinned ? "📌 " : ""}${r.name}${frames ? ` · ${frames}f` : ""}`,
-      `${r.scope} · ${r.status}`,
-    );
-    const badge = document.createElement("span");
-    badge.style.cssText = "white-space:nowrap;font-size:10px;color:var(--sub)";
-    badge.textContent = r.status === "pending" ? "🕓" : r.status === "rejected" ? "🚫" : "anim";
-    row.append(img, name, badge);
-    row.appendChild(
-      miniBtn(t("load"), () => {
-        applyWallDevExport(r.config)
-          .then(() => {
-            updateAnimStatus();
-            toast(t("animTplList"), `"${r.name}" applied`);
-          })
-          .catch((e) => errorDlg("apply failed: " + errMsg(e)));
-      }),
-    );
-    if (r.status === "pending") {
-      row.appendChild(
-        miniBtn(
-          "✓",
-          async () => {
-            try {
-              await legacyOrThrow().approveAnimTemplate(r.id);
-              reload();
-            } catch (e) { await errorDlg("approve failed: " + errMsg(e)); }
-          },
-          "approve (clan mods / global admins)",
-        ),
-      );
-    }
-    row.appendChild(
-      miniBtn(
-        "✕",
-        async () => {
-          try {
-            await legacyOrThrow().deleteAnimTemplate(r.id);
-            reload();
-          } catch (e) { await errorDlg("delete failed: " + errMsg(e)); }
-        },
-        "delete (owner / clan mod)",
-      ),
-    );
-    list.appendChild(row);
-  }
-}
-
 /** Share-tab "load by code": fetch one shared template by id (+ optional
  *  password) and apply it. The id alone doesn't say whether it's a classic
  *  template or an animated config — they live in different tables — so we
@@ -533,25 +439,6 @@ async function loadSharedByCode(): Promise<void> {
 /* -------------------------------- wiring --------------------------------- */
 
 export function wireAnimAndProtect(): void {
-  // Templates tab: animated rows render inside the per-scope lists that
-  // data.ts owns — register the appender + wire the per-block filters.
-  setAnimRowsAppender(appendAnimRows);
-  $("cfg-hide-anim-pub")?.addEventListener("change", (e: Event) => {
-    cfg.hideAnimatedPub = (e.target as HTMLInputElement).checked;
-    saveCfg();
-    void loadPublicTemplates(true);
-  });
-  $("cfg-hide-anim-clan")?.addEventListener("change", (e: Event) => {
-    cfg.hideAnimatedClan = (e.target as HTMLInputElement).checked;
-    saveCfg();
-    void loadTemplates(true);
-  });
-  $("cfg-hide-anim-mine")?.addEventListener("change", (e: Event) => {
-    cfg.hideAnimatedMine = (e.target as HTMLInputElement).checked;
-    saveCfg();
-    void loadMyTemplates(true);
-  });
-  $("btn-reload-my-tpl")?.addEventListener("click", () => void loadMyTemplates(true));
   // Share tab: load a shared animated config by id/link + password.
   $("btn-anim-load-shared")?.addEventListener("click", () => void loadSharedByCode());
   // Animation.

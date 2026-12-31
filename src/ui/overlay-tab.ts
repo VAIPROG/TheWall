@@ -1,7 +1,7 @@
 import { cfg, saveCfg } from "../config";
 import { WALL_W, WALL_H } from "../constants";
 import { teleport } from "../coords";
-import { $, esc, errMsg } from "../helpers";
+import { $, esc } from "../helpers";
 import { ic } from "../icons";
 import { t } from "../i18n";
 import { toast } from "../notify";

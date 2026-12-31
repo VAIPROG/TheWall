@@ -62,7 +62,7 @@ pub async fn mark_read(
         sqlx::query_scalar::<_, Uuid>(
             "SELECT id FROM messages \
              WHERE chat_id = $1 AND deleted_at IS NULL \
-             ORDER BY created_at DESC \
+             ORDER BY created_at DESC, id DESC \
              LIMIT 1",
         )
         .bind(chat_id)
@@ -77,7 +77,10 @@ pub async fn mark_read(
          VALUES ($1, $2, $3, NOW()) \
          ON CONFLICT (chat_id, account_id) DO UPDATE \
              SET last_read_message_id = EXCLUDED.last_read_message_id, \
-                 updated_at = NOW()",
+                 updated_at = NOW()
+           WHERE chat_reads.last_read_message_id IS NULL
+              OR (SELECT (created_at, id) FROM messages WHERE id = EXCLUDED.last_read_message_id)
+               > (SELECT (created_at, id) FROM messages WHERE id = chat_reads.last_read_message_id)",
     )
     .bind(chat_id)
     .bind(auth.user_id)

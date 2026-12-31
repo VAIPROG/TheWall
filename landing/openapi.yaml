@@ -4678,10 +4678,10 @@ paths:
         Submit a moderation decision (approve or reject) for a template.
 
         **Authorization**
-        - Global moderator+ may verify any template regardless of scope.
+        - Global admin or owner may verify any template regardless of scope.
         - Clan moderator+ of the template's clan may verify clan-scoped templates
           in their clan only. Attempting to verify a public or private template
-          without global moderator+ returns `403 Forbidden`.
+          without global administrator privileges returns `403 Forbidden`.
 
         **Effect**
         - `approve` → sets `status: approved`, records `verifiedBy` and `verifiedAt`.
@@ -4717,6 +4717,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: Template changed after review. Reload before submitting a new decision.
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /templates/pinned:
@@ -9658,6 +9660,9 @@ components:
         - updatedAt
         - document
       properties:
+        canVerify:
+          type: boolean
+          description: Whether the current viewer may approve or reject this template. Returned on detail reads.
         id:
           type: string
           format: uuid
@@ -9997,6 +10002,9 @@ components:
       required:
         - decision
       properties:
+        expectedVersion:
+          type: integer
+          description: Version reviewed by the moderator. A stale decision returns HTTP 409.
         decision:
           type: string
           enum:

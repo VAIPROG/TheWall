@@ -6,7 +6,7 @@
 //! response alongside the created template.
 //!
 //! Mirrors v2 create logic: scope validation, clan_id resolution, membership
-//! check, auto-approval via permissions::publish_auto_approved, scale
+//! check, role-based approval, scale
 //! validation, and the allow_public_template_publishing server_config gate.
 use crate::http_error::ResultExt;
 
@@ -30,14 +30,6 @@ pub async fn create(
     State(state): State<AppState>,
     Json(body): Json<TemplateCreateV3>,
 ) -> Result<Json<TemplateCreated>, (StatusCode, String)> {
-    // Enforcement: PublishTemplates blocks template creation.
-    sanctions::check_sanctions(
-        &state.pool,
-        auth.user_id,
-        &[(sanctions::Sanction::PublishTemplates, body.clan_id)],
-    )
-    .await?;
-
     // ── 1. Validate scope ────────────────────────────────────────────────────
     if !matches!(body.scope.as_str(), "private" | "clan" | "public") {
         return Err((
@@ -92,10 +84,14 @@ pub async fn create(
         .unwrap_or(1.0);
 
     // ── 4. Resolve clan_id (mirrors v2 create) ───────────────────────────────
-    let is_global_admin = permissions::global_role_of(&state.pool, auth.user_id)
-        .await
-        .or_500()?
-        .is_admin();
+    let (username, global_role): (String, String) =
+        sqlx::query_as("SELECT username, global_role FROM users WHERE id = $1")
+            .bind(auth.user_id)
+            .fetch_one(&state.pool)
+            .await
+            .or_500()?;
+    let global = permissions::GlobalRole::from_str(&global_role);
+    let is_global_admin = global.is_admin();
 
     let clan_id: Option<Uuid> = if body.scope == "clan" {
         let resolved = if let Some(c) = body.clan_id {
@@ -145,6 +141,11 @@ pub async fn create(
         None
     };
 
+    // Apply restrictions to the resolved clan, including the default membership.
+    sanctions::check_sanctions(
+        &state.pool, auth.user_id, &[(sanctions::Sanction::PublishTemplates, clan_id)],
+    ).await?;
+
     // ── 5a. Public publishing gate (allow_public_template_publishing) ────────
     if body.scope == "public" && !is_global_admin {
         let flag: Option<String> = sqlx::query_scalar(
@@ -164,22 +165,17 @@ pub async fn create(
     }
 
     // ── 5b. Auto-approval ────────────────────────────────────────────────────
-    let auto_approve = body.scope == "private"
-        || permissions::publish_auto_approved(&state.pool, auth.user_id, &body.scope, clan_id)
-            .await
-            .or_500()?;
+    let auto_approve = body.scope == "private" || is_global_admin || match clan_id {
+        Some(cid) => global.is_moderator() ||
+            permissions::clan_role_of(&state.pool, auth.user_id, cid)
+                .await.or_500()?.is_some_and(|role| role.is_moderator()),
+        None => false,
+    };
     let status = if auto_approve { "approved" } else { "pending" };
 
     // ── 6. Validate scale ────────────────────────────────────────────────────
     let scale = validate_template_scale(scale_raw)
         .map_err(|(st, msg)| (st, msg.to_string()))?;
-
-    // ── 7. Fetch author username ─────────────────────────────────────────────
-    let username: String = sqlx::query_scalar("SELECT username FROM users WHERE id = $1")
-        .bind(auth.user_id)
-        .fetch_one(&state.pool)
-        .await
-        .or_500()?;
 
     // Default: a full-mode (object) author always carries the creator's id AND
     // nickname, so viewers see a username rather than a bare id. "anon"/null

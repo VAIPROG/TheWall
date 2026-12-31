@@ -22,9 +22,14 @@ use crate::{
 };
 
 const SUMMARY_COLS: &str = r#"
-    t.id, t.user_id, t.name, t.x, t.y, t.scale, t.scope, t.status,
+    t.id, CASE WHEN NOT $4 AND t.user_id <> $1
+        AND jsonb_typeof(t.document -> 'author') IS DISTINCT FROM 'object'
+        THEN NULL ELSE t.user_id END AS user_id, t.name, t.x, t.y, t.scale, t.scope, t.status,
     t.version, t.clan_id, t.verified_at, t.created_at,
-    (t.document IS NOT NULL) AS has_document
+    (t.document IS NOT NULL) AS has_document,
+    CASE WHEN jsonb_typeof(t.document -> 'templates') = 'array'
+         THEN jsonb_array_length(t.document -> 'templates') ELSE 1 END AS template_count,
+    COALESCE(t.document @? '$.templates[*].layers[*].animation', false) AS animated
 "#;
 
 #[derive(Debug, Deserialize)]
@@ -39,18 +44,11 @@ pub async fn pin(
     Path(id): Path<Uuid>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     // Verify the template exists and caller can see it.
-    let visible: Option<bool> = sqlx::query_scalar(
-        r#"SELECT TRUE FROM templates
-            WHERE id = $1
-              AND (
-                  user_id = $2
-                  OR (scope = 'public' AND status = 'approved')
-                  OR (scope = 'clan' AND clan_id IN (
-                        SELECT clan_id FROM clan_memberships
-                         WHERE user_id = $2 AND active = TRUE
-                      ))
-              )"#,
-    )
+    let privileged = super::acl::is_privileged(&state.pool, Some(auth.user_id)).await;
+    let visibility = super::acl::view_sql(2, privileged);
+    let visible: Option<bool> = sqlx::query_scalar(&format!(
+        "SELECT TRUE FROM templates WHERE id = $1 AND {visibility}"
+    ))
     .bind(id)
     .bind(auth.user_id)
     .fetch_optional(&state.pool)
@@ -161,22 +159,25 @@ pub async fn list_pinned(
 ) -> Result<Json<TemplatePage>, (StatusCode, String)> {
     let page = q.page.unwrap_or(1).max(1);
     let per_page = q.per_page.unwrap_or(20).clamp(1, 100);
-    let offset = (page - 1) * per_page;
+    let offset = (page - 1).saturating_mul(per_page);
 
-    let total: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM pinned_templates WHERE user_id = $1",
-    )
-    .bind(auth.user_id)
-    .fetch_one(&state.pool)
-    .await
-    .or_500()?;
+    // A pin never grants access after the owner changes the ACL.
+    let privileged = super::acl::is_privileged(&state.pool, Some(auth.user_id)).await;
+    let visibility = super::acl::view_sql(1, privileged);
+    let source = format!(
+        "FROM pinned_templates p JOIN (SELECT * FROM templates WHERE {visibility}) t
+         ON t.id = p.template_id WHERE p.user_id = $1"
+    );
+    let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) {source}"))
+        .bind(auth.user_id)
+        .fetch_one(&state.pool)
+        .await
+        .or_500()?;
 
     let rows = sqlx::query_as::<_, TemplateSummary>(
         &format!(
             r#"SELECT {SUMMARY_COLS}
-                 FROM pinned_templates p
-                 JOIN templates t ON t.id = p.template_id
-                WHERE p.user_id = $1
+                 {source}
                 ORDER BY p.slot ASC, p.pinned_at DESC
                 LIMIT $2 OFFSET $3"#
         ),
@@ -184,6 +185,7 @@ pub async fn list_pinned(
     .bind(auth.user_id)
     .bind(per_page)
     .bind(offset)
+    .bind(privileged)
     .fetch_all(&state.pool)
     .await
     .or_500()?;

@@ -41,7 +41,7 @@ pub async fn list_messages(
         return Err((StatusCode::FORBIDDEN, "access denied".to_string()));
     }
 
-    let limit = q.limit.unwrap_or(50).min(100);
+    let limit = q.limit.unwrap_or(50).clamp(1, 100);
     let cols = chat_messages::MESSAGE_COLUMNS;
 
     let rows: Vec<MessageJoinRow> = if let Some(before_id) = q.before {
@@ -51,8 +51,8 @@ pub async fn list_messages(
              FROM messages m \
              LEFT JOIN users u ON u.id = m.author_id \
              WHERE m.chat_id = $1 \
-               AND m.created_at < (SELECT created_at FROM messages WHERE id = $2 AND chat_id = $1) \
-             ORDER BY m.created_at DESC \
+               AND (m.created_at, m.id) < (SELECT created_at, id FROM messages WHERE id = $2 AND chat_id = $1) \
+             ORDER BY m.created_at DESC, m.id DESC \
              LIMIT $3"
         ))
         .bind(chat_id)
@@ -68,8 +68,8 @@ pub async fn list_messages(
              FROM messages m \
              LEFT JOIN users u ON u.id = m.author_id \
              WHERE m.chat_id = $1 \
-               AND m.created_at > (SELECT created_at FROM messages WHERE id = $2 AND chat_id = $1) \
-             ORDER BY m.created_at DESC \
+               AND (m.created_at, m.id) > (SELECT created_at, id FROM messages WHERE id = $2 AND chat_id = $1) \
+             ORDER BY m.created_at DESC, m.id DESC \
              LIMIT $3"
         ))
         .bind(chat_id)
@@ -85,7 +85,7 @@ pub async fn list_messages(
              FROM messages m \
              LEFT JOIN users u ON u.id = m.author_id \
              WHERE m.chat_id = $1 \
-             ORDER BY m.created_at DESC \
+             ORDER BY m.created_at DESC, m.id DESC \
              LIMIT $2"
         ))
         .bind(chat_id)

@@ -109,6 +109,10 @@ export function threadScreen(ref: ChatRef, title: string): PanelScreen {
 
       const c = getActiveClient();
       const meId = c?.me?.id;
+      const mounted = $("comm-msgs");
+      const current = () => mounted?.isConnected && getActiveClient() === c && c?.me?.id === meId;
+      let generation = 0;
+      let sending = false;
       // Cache of the last-rendered messages so delegated handlers can look a
       // message up by id (e.g. to get its real chatId for DM/modmail).
       let msgs: Message[] = [];
@@ -150,7 +154,7 @@ export function threadScreen(ref: ChatRef, title: string): PanelScreen {
       // emote <img> and thrashing layout — the emote-lag root cause.
       const paint = (list: Message[]): void => {
         const box = $("comm-msgs");
-        if (!box) return;
+        if (!box || !current()) return;
         const key = `${canModerate ? "m" : "-"}|${meId ?? ""}|${messagesFingerprint(list)}`;
         if (key === paintedKey) return;
         // Was the user pinned near the bottom before we re-render? If so, keep
@@ -168,7 +172,7 @@ export function threadScreen(ref: ChatRef, title: string): PanelScreen {
       // --- fetch + render ---
       const load = async (): Promise<void> => {
         const box = $("comm-msgs");
-        if (!box) return;
+        if (!box || !current()) return;
         // Not connected → error state with an in-place retry (the user may
         // connect from Settings and come back; never reload the whole page).
         if (!getActiveClient()?.token) {
@@ -177,9 +181,13 @@ export function threadScreen(ref: ChatRef, title: string): PanelScreen {
           $("comm-retry")?.addEventListener("click", () => void load());
           return;
         }
+        const request = ++generation;
         try {
-          msgs = await listMessages(ref);
+          const result = await listMessages(ref);
+          if (!current() || generation !== request) return;
+          msgs = result;
         } catch {
+          if (!current() || generation !== request) return;
           // A transient poll failure must not wipe a thread the user is
           // reading — only surface the error state when nothing is on screen.
           if (msgs.length) return;
@@ -199,7 +207,11 @@ export function threadScreen(ref: ChatRef, title: string): PanelScreen {
       if (ref.kind === "clan") {
         void getChat(ref.chatId)
           .then((detail) => {
+            if (!current() || !detail) return;
             const role = detail?.viewer?.role;
+            const blocked = detail.viewer.isMuted || !detail.viewer.canPost;
+            if (ta) ta.disabled = blocked;
+            if (sendBtn instanceof HTMLButtonElement) sendBtn.disabled = blocked;
             canModerate = role === "moderator" || role === "admin" || role === "owner";
             // canModerate is part of the paint key — repaints only on change.
             if (msgs.length) paint(msgs);
@@ -258,16 +270,20 @@ export function threadScreen(ref: ChatRef, title: string): PanelScreen {
       pollTimer = setInterval(tick, 5000);
 
       const doSend = async (): Promise<void> => {
-        if (!ta) return;
-        const text = ta.value.trim();
+        if (!ta || ta.disabled || sending || !current()) return;
+        const draft = ta.value;
+        const text = draft.trim();
         if (!text) return; // guard empty / whitespace-only
         try {
+          sending = true;
           const sent = await sendMessage(ref, text);
+          if (!current()) return;
           // First message in a fresh global/DM/modmail thread: the response
           // carries the concrete chat id the ref lacks.
           if (!cid && sent?.chatId) cid = sent.chatId;
-          ta.value = ""; // clear only on success
+          if (ta.value === draft) ta.value = "";
           await load(); // paints + syncRead()s
+          if (!current()) return;
           // The sender always wants to see their message land — jump to the
           // bottom even if they had scrolled up.
           const box = $("comm-msgs");
@@ -275,7 +291,7 @@ export function threadScreen(ref: ChatRef, title: string): PanelScreen {
         } catch {
           // Keep the textarea text so the user doesn't lose their message.
           toast(t("commSend"), t("commSendFail"));
-        }
+        } finally { sending = false; }
       };
 
       sendBtn?.addEventListener("click", () => void doSend());

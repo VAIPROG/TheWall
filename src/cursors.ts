@@ -1,4 +1,4 @@
-import { cfg, saveCfg } from "./config";
+import { cfg } from "./config";
 import { SEL } from "./constants";
 import { $ } from "./helpers";
 import { log } from "./log";

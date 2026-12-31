@@ -8,6 +8,7 @@ import { segmented, emptyState, loading, errorState } from "../kit/primitives";
 import { $, esc } from "../../helpers";
 import { t } from "../../i18n";
 import { listTemplates, type Chip, type TplSummary } from "./api";
+import { getActiveClient } from "../../backend/index";
 import { templateCard } from "./card";
 import { openDetail } from "./shell";
 
@@ -79,13 +80,24 @@ export function browseScreen(): PanelScreen {
       </div>
       <div id="tpl-grid">${loading()}</div>`,
     onMount: () => {
+      let generation = 0;
+      let ready = false;
       const load = async () => {
         const grid = $("tpl-grid");
         if (!grid) return;
+        const request = ++generation;
+        const client = getActiveClient();
+        const current = () => request === generation && grid === $("tpl-grid") && client === getActiveClient();
+        rows = [];
+        ready = false;
         grid.innerHTML = loading();
         try {
-          rows = await listTemplates(curChip, showUnverified);
+          const result = await listTemplates(curChip, showUnverified);
+          if (!current()) return;
+          rows = result;
+          ready = true;
         } catch {
+          if (!current()) return;
           grid.innerHTML = errorState(t("tplLoadErr") || "Failed to load templates.");
           return;
         }
@@ -93,7 +105,7 @@ export function browseScreen(): PanelScreen {
       };
       const rerender = () => {
         const g = $("tpl-grid");
-        if (g) g.innerHTML = renderGrid();
+        if (g && ready) g.innerHTML = renderGrid();
       };
       // Chips → refetch.
       $("tpl-chips")

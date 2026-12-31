@@ -18,10 +18,6 @@
  *  the copy logic can be tested without a real canvas. */
 export type RegionReader = (rx: number, ry: number, rw: number, rh: number) => Uint8ClampedArray;
 
-/** Persistent diff buffer — reused across reads to avoid GC pressure (O3).
- *  Exported so the caller can hold a reference for diffing. */
-let _reuseBuf: Uint8ClampedArray | null = null;
-
 /**
  * Extract the `w×h` template region at wall coordinates (x, y) from a wall
  * canvas bitmap of size (canvasW × canvasH).
@@ -54,7 +50,6 @@ export function readWallRegion(
   const src = read(rx, ry, rw, rh);
   const needed = w * h * 4;
   const out = reuse && reuse.length >= needed ? reuse : new Uint8ClampedArray(needed);
-  if (!reuse) _reuseBuf = out;
   // A reused buffer may still hold bytes from a previous read. When this read
   // doesn't cover the whole w×h (template partly off the wall), zero it first
   // so uncovered cells read as transparent instead of leaking stale data into

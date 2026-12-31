@@ -54,6 +54,7 @@ export interface FullTpl {
   scope: string;
   status: string;
   version: number;
+  canVerify?: boolean;
   clanId?: string | null;
   author?: AuthorField;
   verifiedAt?: string | null;
@@ -180,7 +181,11 @@ function render(tpl: FullTpl): string {
   const labelRow = (label: string, buttons: string) =>
     `<div style="display:flex;gap:6px;align-items:center;margin-top:6px"><span style="font-size:10px;color:var(--sub);min-width:66px">${esc(label)}</span>${buttons}</div>`;
 
-  const actions =
+  const review = tpl.canVerify && tpl.status === "pending"
+    ? labelRow("Review", button("Approve", { id: "tpl-approve", size: "sm" }) +
+        button("Reject", { id: "tpl-reject", size: "sm" }))
+    : "";
+  const actions = review +
     button(t("tplLoad") || "Load onto wall", { variant: "primary", full: true, id: "tpl-d-load", icon: "download" }) +
     labelRow(
       t("tplShareLink") || "Share link",
@@ -221,12 +226,13 @@ function render(tpl: FullTpl): string {
     </div>`;
 }
 
-async function loadOntoWall(id: string, btn: HTMLElement): Promise<void> {
+async function loadOntoWall(id: string, btn: HTMLElement, document: FullTpl["document"]): Promise<void> {
   const c = getActiveClient();
-  if (!c) return;
+  if (!c || btn.classList.contains("is-working")) return;
   btn.classList.add("is-working");
   try {
-    const doc = await c.get<unknown>(`/templates/${encodeURIComponent(id)}/wall-dev`);
+    const doc = document ?? await c.get<unknown>(`/templates/${encodeURIComponent(id)}/wall-dev`);
+    if (!btn.isConnected || getActiveClient() !== c) return;
     if (!isAllowedOnDomain(domainsOf(doc))) {
       toast(t("tplLoad") || "Load", t("tplNotForSite") || "This template isn't shared for this site.");
       return;
@@ -262,11 +268,28 @@ export function detailScreen(id: string): PanelScreen {
         root.innerHTML = errorState(t("tplLoadErr") || "Failed to load template.");
         return;
       }
+      if (!root.isConnected || getActiveClient() !== c) return;
       root.innerHTML = render(tpl);
+      let reviewing = false;
+      for (const decision of ["approve", "reject"] as const) {
+        $("tpl-" + decision)?.addEventListener("click", async () => {
+          if (reviewing) return;
+          reviewing = true;
+          try {
+            const reason = decision === "reject" ? await promptDlg("Reason for rejection") : undefined;
+            if (reason === null || !root.isConnected || getActiveClient() !== c) return;
+            if (decision === "approve" && !await confirmDlg("Approve this template?")) return;
+            if (!root.isConnected || getActiveClient() !== c) return;
+            await c.post("/templates/" + encodeURIComponent(id) + "/verify", { decision, reason, expectedVersion: tpl.version });
+            if (root.isConnected) resetToBrowse();
+          } catch { toast("Review", "Could not save the decision. Refresh and retry."); }
+          finally { reviewing = false; }
+        });
+      }
 
       // % painted — async wall-tile diff; fill the slot when it resolves.
       const setPct = (txt: string) => {
-        const el = $("tpl-pct");
+        const el = root.querySelector("#tpl-pct");
         if (el) el.textContent = txt;
       };
       if (tpl.document) {
@@ -287,7 +310,7 @@ export function detailScreen(id: string): PanelScreen {
       }
 
       $("tpl-d-load")?.addEventListener("click", (e) =>
-        loadOntoWall(id, e.currentTarget as HTMLElement),
+        loadOntoWall(id, e.currentTarget as HTMLElement, tpl.document),
       );
       $("tpl-d-pin")?.addEventListener("click", async () => {
         try {
@@ -297,16 +320,21 @@ export function detailScreen(id: string): PanelScreen {
           toast(t("tplPin") || "Pin", t("tplPinFail") || "Could not pin.");
         }
       });
-      $("tpl-d-copyid")?.addEventListener("click", () => {
-        void navigator.clipboard?.writeText(id);
-        toast(t("tplCopyId") || "Copy ID", t("tplCopied") || "Copied to clipboard.");
-      });
+      const copy = async (text: string, success: string) => {
+        try {
+          await navigator.clipboard.writeText(text);
+          toast(t("tplShareLink") || "Share link", success);
+        } catch {
+          await promptDlg("Copy manually", text);
+        }
+      };
+      $("tpl-d-copyid")?.addEventListener("click", () => void copy(id, t("tplCopied") || "Copied."));
       const copyShare = (format: "wall-dev" | "charity") => {
+        if (getActiveClient() !== c) return;
         const link = shareLink(id, { format });
         if (!link) return;
-        void navigator.clipboard?.writeText(link);
-        const note = tpl.scope === "public" ? "" : " " + (t("tplShareNote") || "(private — recipient must have access)");
-        toast(t("tplShareLink") || "Share link", (t("tplShareCopied") || "Share link copied.") + note);
+        const note = tpl.scope === "public" && tpl.status === "approved" ? "" : " " + (t("tplShareNote") || "Recipient must have access.");
+        void copy(link, (t("tplShareCopied") || "Share link copied.") + note);
       };
       $("tpl-d-share-wd")?.addEventListener("click", () => copyShare("wall-dev"));
       $("tpl-d-share-ch")?.addEventListener("click", () => copyShare("charity"));
@@ -326,6 +354,7 @@ export function detailScreen(id: string): PanelScreen {
         const ate = (d.allowedToEdit ?? {}) as { userIds?: string[]; clanIds?: string[] };
         openPublish({
           editId: tpl.id,
+          clanId: tpl.clanId,
           document: d,
           name: tpl.name,
           scope: tpl.scope as Scope,

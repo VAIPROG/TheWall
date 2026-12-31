@@ -1,3 +1,4 @@
+import { assignableRoles, roleFromMe } from "./api";
 /**
  * Clan management drill-in for the Community super-tab. Fetches the clan detail
  * (with viewer context) plus its roster, then renders a header + role-gated
@@ -167,8 +168,8 @@ function renderMemberRow(cl: ClanDetail, m: ClanMember): string {
   const av = avatarUrl(m.userId);
   const name = esc(m.displayName || m.username);
   const roleBadge = badge(m.role, roleBadgeKind(m.role));
-  const viewerRank = cl.viewer?.role ? rankOf(cl.viewer.role) : -1;
-  const canManage = !!cl.viewer?.canManageMembers && m.role !== "owner" && m.roleRank < viewerRank;
+  const choices = assignableRoles(roleFromMe(getActiveClient()?.me), cl.viewer?.role, m.roleRank);
+  const canManage = !!cl.viewer?.canManageMembers && m.role !== "owner" && choices.length > 0;
 
   let controls = "";
   if (canManage) {
@@ -177,7 +178,7 @@ function renderMemberRow(cl: ClanDetail, m: ClanMember): string {
     const sel = `<select class="wd-clan-role" data-uid="${esc(m.userId)}">${
       opt("member", t("clanRoleMember") || "Member") +
       opt("moderator", t("clanRoleModerator") || "Moderator") +
-      opt("admin", t("clanRoleAdmin") || "Admin")
+      (choices.includes("admin") ? opt("admin", t("clanRoleAdmin") || "Admin") : "")
     }</select>`;
     const kick = button(t("clanKick") || "Kick", {
       variant: "danger",
@@ -339,21 +340,6 @@ function renderModeration(cl: ClanDetail): string {
     `${locked}${takedown}${adminDisband}`,
     { danger: true, icon: "shield" },
   );
-}
-
-/** Rank ordering for outranks-checks (higher = more privileged). Mirrors the
- *  backend role hierarchy; used only for UX gating of the roster controls. */
-function rankOf(role: ClanRole | string): number {
-  switch (role) {
-    case "owner":
-      return 3;
-    case "admin":
-      return 2;
-    case "moderator":
-      return 1;
-    default:
-      return 0;
-  }
 }
 
 /** Compose the whole screen body: the advanced clanCard header + a role-gated

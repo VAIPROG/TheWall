@@ -90,7 +90,7 @@ pub fn view_sql(user_bind: usize, is_privileged: bool) -> String {
         // scope, whitelist, or blocklist — this is what makes staff immune to a
         // template's blocklist. The `${user_bind}` reference keeps the caller's
         // `.bind(user_id)` count valid while always evaluating TRUE.
-        return format!("(${user_bind} IS NOT NULL OR TRUE)");
+        return format!("(${user_bind}::uuid IS NOT NULL OR TRUE)");
     }
     let u = format!("${user_bind}");
     // Raw string with real newlines: the newlines survive as whitespace in the
@@ -123,7 +123,7 @@ pub fn view_sql(user_bind: usize, is_privileged: bool) -> String {
                  OR NOT (document -> 'usersBlocklist' @> to_jsonb(({u})::text)))
                AND (
                  CASE WHEN jsonb_typeof(document -> 'usersWhitelist') = 'array'
-                           AND jsonb_array_length(document -> 'usersWhitelist') > 0
+                           AND document -> 'usersWhitelist' <> '[]'::jsonb
                       THEN ({u} IS NOT NULL AND document -> 'usersWhitelist' @> to_jsonb(({u})::text))
                       ELSE {scope_visible}
                  END

@@ -1,3 +1,4 @@
+import { roleFromMe } from "./community/api";
 /**
  * Admin console (V3) — the logic behind the Admin super-tab.
  *
@@ -74,13 +75,9 @@ function legacyRoot(): string {
 }
 
 export function isAdmin(): boolean {
-  const me = getMe();
-  if (!me) return false;
-  // Backend exposes `globalRole` (V3) / `global_role` (rich /v2/auth/me) —
-  // keep `role` for legacy bootstraps. Either being admin/owner unlocks the tab.
-  const r = String(
-    (me as any).globalRole || (me as any).global_role || me.role || "",
-  ).toLowerCase();
+  const client = getActiveClient();
+  if (!client?.on) return false;
+  const r = roleFromMe(client.me ?? getMe());
   return r === "admin" || r === "owner";
 }
 
@@ -307,6 +304,7 @@ function renderUserPanel(
   restr: RestrictionViewWire[],
   notes: AdminNoteWire[],
 ): string {
+  const owner = roleFromMe(getActiveClient()?.me ?? getMe()) === "owner";
   const role = String(u.globalRole || u.role || "member").toLowerCase();
   const kv = (k: string, v: string) =>
     v ? `<div class="wd-kv"><span class="wd-kv-k">${esc(k)}</span><span class="wd-kv-v">${esc(v)}</span></div>` : "";
@@ -367,11 +365,11 @@ function renderUserPanel(
     <div class="wd-group"><div class="wd-legend">Role</div>
       <div class="wd-adm-acts">
         <select id="admin-up-role" class="wp-input" style="font:11px sans-serif;width:auto">
-          ${["member", "moderator", "admin", "owner"]
+          ${(owner ? ["member", "moderator", "admin", "owner"] : ["member", "moderator"])
             .map((r) => `<option value="${r}"${r === role ? " selected" : ""}>${r}</option>`)
             .join("")}
         </select>
-        ${btn("promote", "Apply role")}
+        ${owner || !["owner","admin"].includes(role) ? btn("promote", "Apply role") : "Owner only"}
       </div>
       <div class="sub">Promote to admin/owner requires the OWNER account (server-enforced).</div>
     </div>
@@ -417,7 +415,7 @@ function renderUserPanel(
     </div>
     <div class="wd-danger-zone"><div class="wd-legend">Danger zone</div>
       <div class="wd-adm-acts">
-        ${btn("wipeout", "Wipe content…", "wd-btn--danger")}
+        ${owner ? btn("wipeout", "Wipe content…", "wd-btn--danger") : ""}
         ${btn("impersonate", "Impersonate…", "wd-btn--danger")}
         ${btn("delete-legacy", "Delete account (legacy)…", "wd-btn--danger")}
       </div>

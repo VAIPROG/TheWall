@@ -107,46 +107,10 @@ pub async fn chat_unread_and_last_message(
     chat_id: Uuid,
     viewer_id: Uuid,
 ) -> Result<(i64, Option<DateTime<Utc>>), (axum::http::StatusCode, String)> {
-    // The `chat_reads` row may exist with a NULL last_read_message_id, so decode
-    // the column as `Option` (not bare `Uuid`) and flatten the no-row case.
-    let last_read: Option<Uuid> = sqlx::query_scalar::<_, Option<Uuid>>(
-        "SELECT last_read_message_id FROM chat_reads WHERE chat_id = $1 AND account_id = $2",
-    )
-    .bind(chat_id)
-    .bind(viewer_id)
-    .fetch_optional(pool)
-    .await
-    .or_500()?
-    .flatten();
-
-    let unread: Option<i64> = sqlx::query_scalar(
-        r#"SELECT COUNT(*) FROM messages
-            WHERE chat_id = $1
-              AND author_id != $2
-              AND deleted_at IS NULL
-              AND ($3::uuid IS NULL OR created_at >
-                   (SELECT created_at FROM messages WHERE id = $3))"#,
-    )
-    .bind(chat_id)
-    .bind(viewer_id)
-    .bind(last_read)
-    .fetch_optional(pool)
-    .await
-    .or_500()?;
-
-    // `MAX(...)` always returns exactly one row whose value is NULL when the
-    // chat has no messages (e.g. a freshly seeded global chat). Decode column 0
-    // as `Option` and use `fetch_one`, otherwise sqlx tries to decode the NULL
-    // into a bare `DateTime` and fails with "unexpected null".
-    let last_at: Option<DateTime<Utc>> = sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
-        "SELECT MAX(created_at) FROM messages WHERE chat_id = $1 AND deleted_at IS NULL",
-    )
-    .bind(chat_id)
-    .fetch_one(pool)
-    .await
-    .or_500()?;
-
-    Ok((unread.unwrap_or(0), last_at))
+    Ok(batch_chat_unread_and_last_message(pool, &[chat_id], viewer_id)
+        .await?
+        .remove(&chat_id)
+        .unwrap_or((0, None)))
 }
 
 /// Batch variant: unread count + last message timestamp for many chats.
@@ -170,7 +134,7 @@ pub async fn batch_chat_unread_and_last_message(
                  AND m.author_id != $1
                  AND m.deleted_at IS NULL
                  AND (rs.last_read_message_id IS NULL OR
-                      m.created_at > (SELECT created_at FROM messages WHERE id = rs.last_read_message_id))),
+                      (m.created_at, m.id) > (SELECT created_at, id FROM messages WHERE id = rs.last_read_message_id))),
              (SELECT MAX(created_at) FROM messages
                WHERE chat_id = c.id AND deleted_at IS NULL)
            FROM unnest($2::uuid[]) AS c(id)

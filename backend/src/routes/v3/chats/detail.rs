@@ -357,7 +357,7 @@ async fn build_participants_and_viewer(
 
             let viewer = ChatViewerContext {
                 role,
-                can_post,
+                can_post: can_post && !is_muted,
                 is_muted,
                 last_read_message_id: viewer_last_read,
             };

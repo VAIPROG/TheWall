@@ -58,3 +58,8 @@ export function openPublish(handoff?: PublishHandoff): void {
 export function resetToBrowse(): void {
   if (stack) stack.reset(screens.browse());
 }
+
+/** Reload the mounted v3 list without replacing an edit form or detail screen. */
+export function refreshTemplates(): void {
+  if (stack?.depth === 1) $("tpl-reload")?.click();
+}

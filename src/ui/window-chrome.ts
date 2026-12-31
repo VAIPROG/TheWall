@@ -1,3 +1,4 @@
+import { refreshTemplates } from "./templates/shell";
 import { cfg, saveCfg } from "../config";
 import {
   WINDOW_MIN_WIDTH_PX,
@@ -9,8 +10,6 @@ import { $ } from "../helpers";
 import { log } from "../log";
 import { mountReopener } from "../reopen";
 import {
-  loadTemplates,
-  loadPublicTemplates,
   syncProfile,
   refreshNotifications,
 } from "../data";
@@ -32,8 +31,7 @@ export function wireWindowChrome(win: HTMLElement): void {
         .querySelector(`.wp-pane[data-p="${(tab as HTMLElement).dataset.p}"]`)
         ?.classList.add("active");
       if ((tab as HTMLElement).dataset.p === "tp") {
-        loadTemplates().catch(() => {});
-        loadPublicTemplates().catch(() => {});
+        refreshTemplates();
       }
       if ((tab as HTMLElement).dataset.p === "co") {
         // Re-fetch on focus: the Community stack mounts once at startup (often

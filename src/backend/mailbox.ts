@@ -32,19 +32,6 @@ export function buildMailboxApi(client: BackendClient) {
     // Legacy compatibility aliases
     // ------------------------------------------------------------------------
 
-    /** @deprecated use `api(client).chats.list()` and `api(client).chats.messages()`. */
-    clanMessages: () => client.get<unknown[]>("/chats/global/messages"),
-
-    /** @deprecated use `api(client).chats.send()`. */
-    sendClanMessage: (_content: string) => {
-      throw new Error("sendClanMessage is deprecated; use api(client).chats.send(chatId, {content})");
-    },
-
-    /** @deprecated use `api(client).chats.delete()`. */
-    deleteClanMessage: (_messageId: string) => {
-      throw new Error("deleteClanMessage is deprecated; use api(client).chats.delete(chatId, messageId)");
-    },
-
     /** @deprecated use `api(client).chats.list()` to find the clan chat. */
     clanMembers: () => client.getRoot<unknown[]>("/clan/members"),
 

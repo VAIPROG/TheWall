@@ -170,15 +170,25 @@ pub async fn effective_clan_role(
     user_id: Uuid,
     clan_id: Uuid,
 ) -> Result<Option<ClanRole>, sqlx::Error> {
-    let g = global_role_of(pool, user_id).await?;
-    let actual = clan_role_of(pool, user_id, clan_id).await?;
-    let global_equiv = ClanRole::from_global(g);
-    Ok(match (actual, global_equiv) {
-        (Some(a), Some(b)) => Some(a.max(b)),
-        (Some(a), None) => Some(a),
-        (None, Some(b)) => Some(b),
-        (None, None) => None,
-    })
+    // One snapshot for global rank, ownership and active membership.
+    let row: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT u.global_role, CASE WHEN c.owner_id = u.id THEN 'owner' ELSE m.clan_role END
+           FROM users u JOIN clans c ON c.id = $2
+           LEFT JOIN clan_memberships m
+             ON m.clan_id = c.id AND m.user_id = u.id AND m.active
+          WHERE u.id = $1",
+    )
+    .bind(user_id)
+    .bind(clan_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.and_then(|(global, actual)| {
+        combine_roles(GlobalRole::from_str(&global), actual.as_deref().map(ClanRole::from_str))
+    }))
+}
+
+fn combine_roles(global: GlobalRole, actual: Option<ClanRole>) -> Option<ClanRole> {
+    actual.max(ClanRole::from_global(global))
 }
 
 // ---------------------------------------------------------------------------
@@ -240,35 +250,19 @@ pub async fn require_clan_admin(
     Ok(())
 }
 
-/// Auto-approval bypass for user-published content:
-///   - global admin/owner publishes anything pre-approved;
-///   - the extension author ("vai", case-insensitive) gets the same;
-///   - clan-scoped publishes are pre-approved for that clan's moderators+;
-///   - everything else lands as 'pending'.
-pub async fn publish_auto_approved(
-    pool: &PgPool,
-    user_id: Uuid,
-    scope: &str,
-    clan_id: Option<Uuid>,
-) -> Result<bool, sqlx::Error> {
-    let row: Option<(String, String)> =
-        sqlx::query_as("SELECT username, global_role FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_optional(pool)
-            .await?;
-    let Some((_, role)) = row else {
-        return Ok(false);
-    };
-    if GlobalRole::from_str(&role).is_admin() {
-        return Ok(true);
-    }
-    if scope == "clan" {
-        if let Some(cid) = clan_id {
-            return Ok(effective_clan_role(pool, user_id, cid)
-                .await?
-                .map(|r| r.is_moderator())
-                .unwrap_or(false));
+#[test]
+fn effective_rank_matrix() {
+    use ClanRole as C;
+    use GlobalRole as G;
+    for (global, fallback) in [(G::User, None), (G::Moderator, Some(C::Moderator)),
+                               (G::Admin, Some(C::Admin)), (G::Owner, Some(C::Owner))] {
+        for actual in [None, Some(C::Member), Some(C::Moderator), Some(C::Admin), Some(C::Owner)] {
+            let role = combine_roles(global, actual);
+            assert_eq!(role, fallback.max(actual));
+            assert_eq!(role.is_some_and(|r| r.is_moderator()), global.is_moderator() || actual.is_some_and(|r| r.is_moderator()));
+            assert_eq!(role.is_some_and(|r| r.is_admin()), global.is_admin() || actual.is_some_and(|r| r.is_admin()));
         }
     }
-    Ok(false)
+    assert_eq!(G::from_str("not_moderator"), G::User);
+    assert_eq!(C::from_str("mod"), C::Moderator);
 }

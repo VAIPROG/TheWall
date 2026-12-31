@@ -30,6 +30,19 @@ const COLS: &str = r#"
     rejection_reason, clan_id, author, created_at
 "#;
 
+pub(super) async fn can_verify(
+    pool: &sqlx::PgPool,
+    user_id: Uuid,
+    scope: &str,
+    clan_id: Option<Uuid>,
+) -> Result<bool, sqlx::Error> {
+    if let ("clan", Some(cid)) = (scope, clan_id) {
+        return Ok(permissions::effective_clan_role(pool, user_id, cid)
+            .await?.is_some_and(|role| role.is_moderator()));
+    }
+    Ok(permissions::global_role_of(pool, user_id).await?.is_admin())
+}
+
 pub async fn verify(
     auth: AuthUser,
     State(state): State<AppState>,
@@ -45,76 +58,46 @@ pub async fn verify(
     }
 
     // ── 2. Load the template ─────────────────────────────────────────────────
-    let row: Option<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
-        "SELECT user_id, scope, clan_id FROM templates WHERE id = $1",
+    let row: Option<(Uuid, String, Option<Uuid>, i32)> = sqlx::query_as(
+        "SELECT user_id, scope, clan_id, version FROM templates WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(&state.pool)
     .await
     .or_500()?;
 
-    let (owner_id, scope, clan_id) = row.ok_or((StatusCode::NOT_FOUND, "not found".into()))?;
+    let (owner_id, scope, clan_id, version) = row.ok_or((StatusCode::NOT_FOUND, "not found".into()))?;
 
     // ── 3. Authorise ─────────────────────────────────────────────────────────
-    let global_role = permissions::global_role_of(&state.pool, auth.user_id)
-        .await
-        .or_500()?;
-    let is_global_admin = global_role.is_admin();
-
-    let is_clan_mod = if !is_global_admin && scope == "clan" {
-        if let Some(cid) = clan_id {
-            permissions::effective_clan_role(&state.pool, auth.user_id, cid)
-                .await
-                .or_500()?
-                .map(|r| r.is_moderator())
-                .unwrap_or(false)
-        } else {
-            false
-        }
-    } else {
-        false
-    };
-
-    if !is_global_admin && !is_clan_mod {
+    if !can_verify(&state.pool, auth.user_id, &scope, clan_id).await.or_500()? {
         return Err((StatusCode::FORBIDDEN, "forbidden".into()));
     }
 
     // ── 4. Apply the decision ─────────────────────────────────────────────────
-    let updated: Option<TemplateV3> = if body.decision == "approve" {
-        sqlx::query_as::<_, TemplateV3>(&format!(
-            r#"UPDATE templates
-                  SET status = 'approved',
-                      verified_by = $2,
-                      verified_at = NOW(),
-                      rejection_reason = NULL
-                WHERE id = $1
-            RETURNING {COLS}"#
-        ))
-        .bind(id)
-        .bind(auth.user_id)
-        .fetch_optional(&state.pool)
-        .await
-        .or_500()?
+    if body.expected_version.is_some_and(|expected| expected != version) {
+        return Err((StatusCode::CONFLICT, "template changed; review the latest version".into()));
+    }
+    let (status, reason) = if body.decision == "approve" {
+        ("approved", None)
     } else {
-        // "reject"
-        sqlx::query_as::<_, TemplateV3>(&format!(
-            r#"UPDATE templates
-                  SET status = 'rejected',
-                      verified_by = $2,
-                      verified_at = NOW(),
-                      rejection_reason = $3
-                WHERE id = $1
-            RETURNING {COLS}"#
-        ))
-        .bind(id)
-        .bind(auth.user_id)
-        .bind(body.reason.as_deref())
-        .fetch_optional(&state.pool)
-        .await
-        .or_500()?
+        ("rejected", body.reason.as_deref())
     };
-
-    let template = updated.ok_or((StatusCode::NOT_FOUND, "not found".into()))?;
+    let template = sqlx::query_as::<_, TemplateV3>(&format!(
+        r#"UPDATE templates
+              SET version = version + 1, status = $2,
+                  verified_by = $3, verified_at = NOW(), rejection_reason = $4
+            WHERE id = $1 AND version = $5
+        RETURNING {COLS}"#
+    ))
+    .bind(id)
+    .bind(status)
+    .bind(auth.user_id)
+    .bind(reason)
+    .bind(version)
+    .fetch_optional(&state.pool)
+    .await
+    .or_500()?
+    .ok_or((StatusCode::CONFLICT, "template changed; review the latest version".into()))?;
 
     // ── 5. Mailbox + notification center (best-effort) ───────────────────────
     let (title, body_text, event_name) = if body.decision == "approve" {
@@ -127,7 +110,7 @@ pub async fn verify(
         r#"INSERT INTO mailbox_items (id, kind, sender_id, recipient_user_id, title, body, payload)
            VALUES (gen_random_uuid(), 'template_event', $1, $2,
                    $3, $4,
-                   jsonb_build_object('template_id', $5::text, 'event', $6))"#,
+                   jsonb_build_object('template_id', ($5::uuid)::text, 'event', $6::text))"#,
     )
     .bind(auth.user_id)
     .bind(owner_id)

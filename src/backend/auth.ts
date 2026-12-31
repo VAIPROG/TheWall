@@ -78,6 +78,7 @@ export function buildAuthApi(client: BackendClient): BackendAuthApi {
 
     me: async () => {
       const s = await client.get<SessionInfo>("/auth/session");
+      client.setMe(s.user as BackendUser);
       return s.user;
     },
 
