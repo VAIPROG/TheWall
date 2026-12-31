@@ -10,9 +10,7 @@ use crate::{
 use axum::extract::{Query, State};
 use uuid::Uuid;
 
-#[tokio::test]
-#[ignore = "requires migrated PostgreSQL"]
-async fn clan_visibility_and_pins() {
+async fn fixture() -> (AppState, sqlx::PgPool) {
     let config = AppConfig::load();
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
@@ -44,6 +42,13 @@ async fn clan_visibility_and_pins() {
         guild_cache: std::sync::Arc::new(crate::guild_cache::GuildCache::new()),
         callback_store: std::sync::Arc::new(crate::bots::core::callbacks::CallbackStore::new()),
     };
+    (state, pool)
+}
+
+#[tokio::test]
+#[ignore = "requires migrated PostgreSQL"]
+async fn clan_visibility_and_pins() {
+    let (state, pool) = fixture().await;
     let user = Uuid::new_v4();
     let clan = Uuid::new_v4();
     let owner = Uuid::new_v4();
@@ -164,4 +169,99 @@ async fn clan_visibility_and_pins() {
             assert_eq!(pins.items[0].user_id, None);
         }
     }
+}
+
+#[tokio::test]
+#[ignore = "requires migrated PostgreSQL"]
+async fn share_password_rotation_and_anonymous_exports() {
+    use access::{AccessContext, TemplateAccess};
+    use axum::{
+        extract::Path,
+        http::{HeaderMap, StatusCode},
+    };
+    let (state, pool) = fixture().await;
+    let id = Uuid::new_v4();
+    let old = "а &?";
+    sqlx::query(
+        r#"INSERT INTO pg_temp.templates
+        (id,user_id,name,x,y,share,scope,document,author,access_password_hash)
+        VALUES ($1,$2,'sample',0,0,'','private','{"templates":[{}],"author":"anon"}','hidden',$3)"#,
+    )
+    .bind(id)
+    .bind(Uuid::new_v4())
+    .bind(crate::auth::hash_token(old))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let access = |password: &str| TemplateAccess {
+        context: AccessContext {
+            user_id: None,
+            password: Some(password.to_owned()),
+        },
+    };
+    let get = |password: &str, headers| {
+        read::get(access(password), State(state.clone()), Path(id), headers)
+    };
+    let export = |password: &str, headers| {
+        wall_dev(access(password), State(state.clone()), Path(id), headers)
+    };
+    let validators = |response: axum::response::Response| {
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["cache-control"], "private, no-cache");
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "if-none-match",
+            format!(
+                r#""stale", W/{}"#,
+                response.headers()["etag"].to_str().unwrap()
+            )
+            .parse()
+            .unwrap(),
+        );
+        headers
+    };
+    let read_headers = validators(get(old, HeaderMap::new()).await.unwrap());
+    let export_headers = validators(export(old, HeaderMap::new()).await.unwrap());
+    assert_eq!(
+        get(old, read_headers.clone()).await.unwrap().status(),
+        StatusCode::NOT_MODIFIED
+    );
+    assert_eq!(
+        export(old, export_headers.clone()).await.unwrap().status(),
+        StatusCode::NOT_MODIFIED
+    );
+    let response = charity(access(old), State(state.clone()), Path(id))
+        .await
+        .unwrap();
+    let bytes = axum::body::to_bytes(response.into_body(), 8192)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["contact"],
+        "anonymous"
+    );
+    sqlx::query("UPDATE pg_temp.templates SET access_password_hash=$1 WHERE id=$2")
+        .bind(crate::auth::hash_token("new"))
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        get(old, read_headers).await.unwrap_err().0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        export(old, export_headers).await.unwrap_err().0,
+        StatusCode::NOT_FOUND
+    );
+    assert!(get("new", HeaderMap::new()).await.is_ok());
+    sqlx::query("UPDATE pg_temp.templates SET access_password_hash=NULL WHERE id=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        export("new", HeaderMap::new()).await.unwrap_err().0,
+        StatusCode::NOT_FOUND
+    );
 }

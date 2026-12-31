@@ -10,13 +10,13 @@
 //! Global moderators and admins can also read any template as part of their
 //! moderation duties.
 
+use crate::{auth::hash_token, http_error::ResultExt};
 use axum::{
     extract::FromRequestParts,
-    http::{StatusCode, request::Parts},
+    http::{HeaderMap, HeaderValue, StatusCode, request::Parts},
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
+
 use uuid::Uuid;
 
 use crate::AppState;
@@ -32,7 +32,6 @@ pub struct AccessContext {
     pub user_id: Option<Uuid>,
     pub password: Option<String>,
 }
-
 
 /// Extractor that resolves optional authentication for template read paths.
 /// Never rejects — a missing/invalid credential simply yields a context with
@@ -56,10 +55,7 @@ impl FromRequestParts<AppState> for TemplateAccess {
             .get(axum::http::header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok());
 
-        let api_key_header = parts
-            .headers
-            .get("x-api-key")
-            .and_then(|v| v.to_str().ok());
+        let api_key_header = parts.headers.get("x-api-key").and_then(|v| v.to_str().ok());
 
         let mut context = AccessContext {
             user_id: None,
@@ -131,12 +127,6 @@ fn parse_access_query(query: Option<&str>) -> AccessQuery {
     AccessQuery { session, password }
 }
 
-fn hash_token(token: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(token.as_bytes());
-    BASE64.encode(hasher.finalize())
-}
-
 async fn verify_api_key(pool: &sqlx::PgPool, key: &str) -> Option<Uuid> {
     let hash = hash_token(key);
     let row: Option<(Uuid,)> = sqlx::query_as("SELECT user_id FROM api_keys WHERE token_hash = $1")
@@ -160,23 +150,55 @@ async fn verify_session(pool: &sqlx::PgPool, token: &str) -> Option<Uuid> {
     row.map(|(uid,)| uid)
 }
 
-/// Verify a per-template password. Returns true if the password matches the
-/// stored `access_password_hash` for the given template id.
-pub async fn verify_template_password(
-    pool: &sqlx::PgPool,
-    template_id: Uuid,
-    password: &str,
-) -> bool {
-    let hash = hash_token(password);
-    let row: Option<(String,)> = sqlx::query_as(
-        "SELECT access_password_hash FROM templates WHERE id = $1 AND access_password_hash IS NOT NULL",
-    )
-    .bind(template_id)
-    .fetch_optional(pool)
+/// Read and check the share password in the same database snapshot. Only
+/// internal column lists may be interpolated. The flag controls staff redaction.
+pub(super) async fn load_by_id<T>(
+    state: &AppState,
+    access: &AccessContext,
+    id: Uuid,
+    columns: &'static str,
+) -> Result<(T, bool), (StatusCode, String)>
+where
+    T: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> + Send + Unpin,
+{
+    let privileged = super::acl::is_privileged(&state.pool, access.user_id).await;
+    let visibility = super::acl::view_sql(2, privileged);
+    let password_hash = access
+        .password
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(hash_token);
+    let row = sqlx::query_as::<_, T>(&format!(
+        "SELECT {columns} FROM templates WHERE id = $1 AND (({visibility}) OR access_password_hash = $3)"
+    ))
+    .bind(id)
+    .bind(access.user_id)
+    .bind(password_hash)
+    .fetch_optional(&state.pool)
     .await
-    .ok()
-    .flatten();
-    row.map(|(stored,)| stored == hash)
-        .unwrap_or(false)
+    .or_500()?
+    .ok_or_else(|| (StatusCode::NOT_FOUND, "not found".to_owned()))?;
+    Ok((row, privileged))
 }
 
+/// Only evaluate validators after authorization, including on a password change.
+pub(super) fn conditional_headers(request: &HeaderMap, etag: &str) -> (HeaderMap, bool) {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "cache-control",
+        HeaderValue::from_static("private, no-cache"),
+    );
+    headers.insert(
+        "etag",
+        HeaderValue::from_str(etag).expect("internally generated ETag"),
+    );
+    let unchanged = request
+        .get_all("if-none-match")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|s| s.split(','))
+        .map(str::trim)
+        .any(|tag| tag == "*" || tag.strip_prefix("W/").unwrap_or(tag) == etag);
+    (headers, unchanged)
+}

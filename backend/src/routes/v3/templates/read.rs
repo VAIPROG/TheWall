@@ -5,7 +5,7 @@ use crate::http_error::ResultExt;
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::{HeaderMap, HeaderValue, StatusCode},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use uuid::Uuid;
@@ -36,67 +36,29 @@ pub async fn get(
 ) -> Result<Response, (StatusCode, String)> {
     let user_id = access.context.user_id;
 
-    // First attempt: full visibility (scope + whitelist/blocklist + co-editors)
-    // `$2` = the caller's user id. Global staff
-    // bypass the blocklist/whitelist entirely.
-    let privileged = super::acl::is_privileged(&state.pool, user_id).await;
-    let visibility = super::acl::view_sql(2, privileged);
-    let row = sqlx::query_as::<_, TemplateV3>(&format!(
-        r#"SELECT {COLS} FROM templates WHERE id = $1 AND {visibility}"#
-    ))
-    .bind(id)
-    .bind(user_id)
-    .fetch_optional(&state.pool)
-    .await
-    .or_500()?;
-
-    let template = if let Some(row) = row {
-        row
-    } else if let Some(password) = access.context.password.as_deref() {
-        // Fallback: per-template password bypasses scope checks.
-        if super::access::verify_template_password(&state.pool, id, password).await {
-            sqlx::query_as::<_, TemplateV3>(&format!(r#"SELECT {COLS} FROM templates WHERE id = $1"#))
-                .bind(id)
-                .fetch_optional(&state.pool)
-                .await
-                .or_500()?
-                .ok_or((StatusCode::NOT_FOUND, "not found".into()))?
-        } else {
-            return Err((StatusCode::NOT_FOUND, "not found".into()));
-        }
-    } else {
-        return Err((StatusCode::NOT_FOUND, "not found".into()));
-    };
+    let (template, privileged) =
+        super::access::load_by_id::<TemplateV3>(&state, &access.context, id, COLS).await?;
 
     let can_verify = match user_id {
         Some(uid) => super::verify::can_verify(&state.pool, uid, &template.scope, template.clan_id)
-            .await.or_500()?,
+            .await
+            .or_500()?,
         None => false,
     };
     // ETag: "<id>-v<version>"
-    let etag_value = format!("\"{}-v{}-{}-{}-{}\"", template.id, template.version, can_verify, privileged, user_id == Some(template.user_id));
-
-    // Conditional GET — return 304 if client already has this version.
-    if let Some(inm) = headers.get("if-none-match") {
-        if inm.as_bytes() == etag_value.as_bytes() {
-            let mut resp_headers = HeaderMap::new();
-            resp_headers.insert(
-                "etag",
-                HeaderValue::from_str(&etag_value)
-                    .unwrap_or_else(|_| HeaderValue::from_static("")),
-            );
-            return Ok((StatusCode::NOT_MODIFIED, resp_headers).into_response());
-        }
-    }
-
-    let mut resp_headers = HeaderMap::new();
-    if let Ok(v) = HeaderValue::from_str(&etag_value) {
-        resp_headers.insert("etag", v);
-    }
-    resp_headers.insert(
-        "cache-control",
-        HeaderValue::from_static("private, must-revalidate"),
+    let etag_value = format!(
+        "\"{}-v{}-{}-{}-{}\"",
+        template.id,
+        template.version,
+        can_verify,
+        privileged,
+        user_id == Some(template.user_id)
     );
+
+    let (resp_headers, unchanged) = super::access::conditional_headers(&headers, &etag_value);
+    if unchanged {
+        return Ok((StatusCode::NOT_MODIFIED, resp_headers).into_response());
+    }
 
     // Anonymity: when the author chose to be anonymous, a viewer who is neither
     // the owner nor global staff must not be able to recover the creator — so

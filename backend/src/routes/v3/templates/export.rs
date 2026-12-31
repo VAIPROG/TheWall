@@ -3,9 +3,7 @@
 //! GET /api/v3/templates/{id}/wall-dev  — return the stored document JSON as-is.
 //! GET /api/v3/templates/{id}/charity   — derive a Charity config from the document.
 //!
-//! Visibility for both mirrors `read::get`:
-//!   owner  OR  (public AND approved)  OR  (clan member of the template's clan).
-use crate::http_error::ResultExt;
+//! Both use the same visibility and password checks as `read::get`.
 
 use axum::{
     Json,
@@ -16,9 +14,7 @@ use axum::{
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::{
-    AppState,
-};
+use crate::AppState;
 
 // ---------------------------------------------------------------------------
 // Shared visibility helper
@@ -30,47 +26,25 @@ pub async fn load_visible(
     state: &AppState,
     access: &super::access::AccessContext,
     template_id: Uuid,
-) -> Result<(Uuid, String, Option<Uuid>, Option<String>, Option<Value>, i32), (StatusCode, String)>
-{
-    let user_id = access.user_id;
-
-    // Full visibility (scope + whitelist/blocklist + co-editors). Shared by
-    // render (preview/png/animated) and export. `$2` = the caller's user id.
-    // Global staff bypass the blocklist/whitelist entirely.
-    let privileged = super::acl::is_privileged(&state.pool, user_id).await;
-    let visibility = super::acl::view_sql(2, privileged);
-    let row: Option<(Uuid, String, Option<Uuid>, Option<String>, Option<Value>, i32)> =
-        sqlx::query_as(&format!(
-            r#"SELECT user_id, scope, clan_id, author, document, version
-                 FROM templates
-                WHERE id = $1 AND {visibility}"#
-        ))
-        .bind(template_id)
-        .bind(user_id)
-        .fetch_optional(&state.pool)
-        .await
-        .or_500()?;
-
-    if let Some(row) = row {
-        return Ok(row);
-    }
-
-    // If not found by normal visibility, try the per-template password.
-    if let Some(password) = access.password.as_deref() {
-        if super::access::verify_template_password(&state.pool, template_id, password).await {
-            let row: Option<(Uuid, String, Option<Uuid>, Option<String>, Option<Value>, i32)> =
-                sqlx::query_as(
-                    "SELECT user_id, scope, clan_id, author, document, version FROM templates WHERE id = $1",
-                )
-                .bind(template_id)
-                .fetch_optional(&state.pool)
-                .await
-                .or_500()?;
-            return row.ok_or((StatusCode::NOT_FOUND, "not found".into()));
-        }
-    }
-
-    Err((StatusCode::NOT_FOUND, "not found".into()))
+) -> Result<
+    (
+        Uuid,
+        String,
+        Option<Uuid>,
+        Option<String>,
+        Option<Value>,
+        i32,
+    ),
+    (StatusCode, String),
+> {
+    let (row, _) = super::access::load_by_id(
+        state,
+        access,
+        template_id,
+        "user_id, scope, clan_id, author, document, version",
+    )
+    .await?;
+    Ok(row)
 }
 
 // ---------------------------------------------------------------------------
@@ -98,27 +72,10 @@ pub async fn wall_dev(
     // ETag: "<id>-v<version>"
     let etag_value = format!("\"{}-v{}\"", id, version);
 
-    // Conditional GET — return 304 if client already has this version.
-    if let Some(inm) = headers.get("if-none-match") {
-        if inm.as_bytes() == etag_value.as_bytes() {
-            let mut resp_headers = HeaderMap::new();
-            resp_headers.insert(
-                "etag",
-                HeaderValue::from_str(&etag_value)
-                    .unwrap_or_else(|_| HeaderValue::from_static("")),
-            );
-            return Ok((StatusCode::NOT_MODIFIED, resp_headers).into_response());
-        }
+    let (resp_headers, unchanged) = super::access::conditional_headers(&headers, &etag_value);
+    if unchanged {
+        return Ok((StatusCode::NOT_MODIFIED, resp_headers).into_response());
     }
-
-    let mut resp_headers = HeaderMap::new();
-    if let Ok(v) = HeaderValue::from_str(&etag_value) {
-        resp_headers.insert("etag", v);
-    }
-    resp_headers.insert(
-        "cache-control",
-        HeaderValue::from_static("private, must-revalidate"),
-    );
 
     Ok((StatusCode::OK, resp_headers, Json(doc)).into_response())
 }
@@ -150,10 +107,11 @@ pub async fn charity(
     access: super::access::TemplateAccess,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-) -> Result<Json<Value>, (StatusCode, String)> {
+) -> Result<Response, (StatusCode, String)> {
     let (_owner_id, _scope, _clan_id, author, document, _version) =
         load_visible(&state, &access.context, id).await?;
 
+    let hide_author = super::acl::author_hidden(&document);
     let doc = document.ok_or_else(|| {
         (
             StatusCode::CONFLICT,
@@ -179,7 +137,7 @@ pub async fn charity(
         .collect();
 
     let contact = author
-        .filter(|a| !a.trim().is_empty())
+        .filter(|a| !hide_author && !a.trim().is_empty())
         .unwrap_or_else(|| "anonymous".to_string());
 
     let config = json!({
@@ -189,15 +147,30 @@ pub async fn charity(
         "whitelist": []
     });
 
-    Ok(Json(config))
+    Ok((
+        [(
+            "cache-control",
+            HeaderValue::from_static("private, no-store"),
+        )],
+        Json(config),
+    )
+        .into_response())
 }
 
 // ---------------------------------------------------------------------------
 // Projection helper
 // ---------------------------------------------------------------------------
 
-fn layer_to_charity_entry(layer: &Value, template_id: Uuid, layer_idx: usize, base_url: &str) -> Value {
-    let name = layer.get("name").and_then(|v| v.as_str()).unwrap_or("Untitled");
+fn layer_to_charity_entry(
+    layer: &Value,
+    template_id: Uuid,
+    layer_idx: usize,
+    base_url: &str,
+) -> Value {
+    let name = layer
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Untitled");
     let x = layer.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
     let y = layer.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
 
@@ -207,7 +180,10 @@ fn layer_to_charity_entry(layer: &Value, template_id: Uuid, layer_idx: usize, ba
         .cloned()
         .unwrap_or_default();
     // Prepend the backend-rendered PNG URL so Charity always has a real image URL.
-    let png_url = format!("{}/api/v3/templates/{}/png?layer={}", base_url, template_id, layer_idx);
+    let png_url = format!(
+        "{}/api/v3/templates/{}/png?layer={}",
+        base_url, template_id, layer_idx
+    );
     sources.insert(0, Value::String(png_url));
 
     let mut entry = json!({
