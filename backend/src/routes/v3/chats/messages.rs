@@ -294,6 +294,7 @@ pub async fn delete_message(
     }
 
     // Soft-delete (idempotent).
+    let mut tx = state.pool.begin().await.or_500()?;
     sqlx::query(
         "UPDATE messages \
          SET deleted_at = NOW(), deleted_by = $1, version = version + 1 \
@@ -301,9 +302,17 @@ pub async fn delete_message(
     )
     .bind(auth.user_id)
     .bind(message_id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await
     .or_500()?;
+
+    sqlx::query("DELETE FROM pinned_messages WHERE chat_id = $1 AND message_id = $2")
+        .bind(chat_id)
+        .bind(message_id)
+        .execute(&mut *tx)
+        .await
+        .or_500()?;
+    tx.commit().await.or_500()?;
 
     Ok(StatusCode::NO_CONTENT)
 }

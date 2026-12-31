@@ -284,6 +284,8 @@ export const DICT: Record<string, Record<string, string>> = {
     commMsgReportPrompt: "Why are you reporting this message?",
     commMsgReportOk: "Report submitted. Thank you.",
     commMsgPin: "Pin",
+    commMsgUnpin: "Unpin",
+    commMsgUnpinOk: "Message unpinned.",
     commMsgPinOk: "Message pinned.",
     /* ---------- Community clan management (drill-in) ---------- */
     commClanManage: "Clan",
@@ -939,6 +941,8 @@ export const DICT: Record<string, Record<string, string>> = {
     commMsgReportPrompt: "Почему ты жалуешься на это сообщение?",
     commMsgReportOk: "Жалоба отправлена. Спасибо.",
     commMsgPin: "Закрепить",
+    commMsgUnpin: "Открепить",
+    commMsgUnpinOk: "Сообщение откреплено.",
     commMsgPinOk: "Сообщение закреплено.",
     /* ---------- Управление кланом (drill-in) ---------- */
     commClanManage: "Клан",

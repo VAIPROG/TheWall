@@ -17,6 +17,7 @@ export interface RenderCtx {
   meId?: string;
   /** Whether the viewer can moderate this chat (pin/others' actions). */
   canModerate?: boolean;
+  pinned?: boolean;
   /**
    * Optional 7TV emote replacer, applied to the already-escaped message body
    * HTML (turns `:emote:` shortcodes into `<img class="wd-emote">`). Injected
@@ -79,6 +80,7 @@ export interface ActionLabels {
   delete?: string;
   report?: string;
   pin?: string;
+  unpin?: string;
   deleted?: string;
   edited?: string;
 }
@@ -89,6 +91,7 @@ const DEFAULT_LABELS: Required<ActionLabels> = {
   delete: "Delete",
   report: "Report",
   pin: "Pin",
+  unpin: "Unpin",
   deleted: "[deleted]",
   edited: "(edited)",
 };
@@ -144,14 +147,14 @@ export function renderMessage(m: Message, ctx: RenderCtx = {}, labels: ActionLab
       acts.push(actionBtn(m.id, "report", L.report));
       if (ctx.canModerate) acts.push(actionBtn(m.id, "delete", L.delete));
     }
-    if (ctx.canModerate) acts.push(actionBtn(m.id, "pin", L.pin));
+    if (ctx.canModerate) acts.push(ctx.pinned ? actionBtn(m.id, "unpin", L.unpin) : actionBtn(m.id, "pin", L.pin));
   }
   const actions = acts.length ? `<div class="wd-comm-acts">${acts.join("")}</div>` : "";
 
   return (
     `<div class="wd-comm-msg" data-mid="${esc(m.id)}" data-ver="${esc(String(m.version))}">` +
     `<div class="wd-comm-msg-head">${avatar}` +
-    `<span class="wd-comm-msg-name">${name}</span>` +
+    `<span class="wd-comm-msg-name">${ctx.pinned && !m.isDeleted ? "📌 " : ""}${name}</span>` +
     `<span class="wd-comm-msg-time">${esc(time)}${edited}</span></div>` +
     body +
     reactions +

@@ -50,21 +50,6 @@ async fn can_moderate_chat(
     Ok(global_ok || clan_ok)
 }
 
-async fn message_exists_in_chat(
-    pool: &sqlx::PgPool,
-    chat_id: Uuid,
-    message_id: Uuid,
-) -> Result<bool, sqlx::Error> {
-    let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM messages WHERE id = $1 AND chat_id = $2 AND deleted_at IS NULL)",
-    )
-    .bind(message_id)
-    .bind(chat_id)
-    .fetch_one(pool)
-    .await?;
-    Ok(exists)
-}
-
 pub async fn pin_message(
     auth: AuthUser,
     State(state): State<AppState>,
@@ -82,14 +67,14 @@ pub async fn pin_message(
         return Err((StatusCode::FORBIDDEN, "moderator required".to_string()));
     }
 
-    if !message_exists_in_chat(&state.pool, chat_id, message_id).await.or_500()? {
-        return Err((StatusCode::NOT_FOUND, "message not found".to_string()));
-    }
-
-    sqlx::query(
+    // Serialize with soft deletion on the message row, even for a re-pin.
+    let result = sqlx::query(
         r#"INSERT INTO pinned_messages (chat_id, message_id, pinned_by)
-           VALUES ($1, $2, $3)
-           ON CONFLICT (chat_id, message_id) DO UPDATE SET pinned_at = NOW()"#,
+           SELECT chat_id, id, $3 FROM messages
+           WHERE chat_id = $1 AND id = $2 AND deleted_at IS NULL
+           FOR UPDATE
+           ON CONFLICT (chat_id, message_id) DO UPDATE
+           SET pinned_at = NOW(), pinned_by = EXCLUDED.pinned_by"#,
     )
     .bind(chat_id)
     .bind(message_id)
@@ -97,6 +82,9 @@ pub async fn pin_message(
     .execute(&state.pool)
     .await
     .or_500()?;
+    if result.rows_affected() == 0 {
+        return Err((StatusCode::NOT_FOUND, "message not found".to_string()));
+    }
 
     let _ = audit::log_action(
         &state.pool,

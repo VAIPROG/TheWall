@@ -75,6 +75,7 @@ function actionLabels() {
     delete: t("commMsgDelete"),
     report: t("commMsgReport"),
     pin: t("commMsgPin"),
+    unpin: t("commMsgUnpin"),
     deleted: t("commMsgDeleted"),
     edited: t("commMsgEdited"),
   };
@@ -113,6 +114,17 @@ export function threadScreen(ref: ChatRef, title: string): PanelScreen {
       const current = () => mounted?.isConnected && getActiveClient() === c && c?.me?.id === meId;
       let generation = 0;
       let sending = false;
+      const ta = $("comm-input") as HTMLTextAreaElement | null;
+      const sendBtn = $("comm-send");
+      const blockComposer = (blocked: boolean) => {
+        if (ta) ta.disabled = blocked;
+        if (sendBtn instanceof HTMLButtonElement) sendBtn.disabled = blocked;
+      };
+      const detailId = ref.kind === "clan" ? ref.chatId : ref.kind === "global" ? "global" : null;
+      let refreshAt = 0;
+      let pins = new Set<string>();
+      const changingPins = new Set<string>();
+      if (ref.kind === "clan") blockComposer(true);
       // Cache of the last-rendered messages so delegated handlers can look a
       // message up by id (e.g. to get its real chatId for DM/modmail).
       let msgs: Message[] = [];
@@ -155,7 +167,7 @@ export function threadScreen(ref: ChatRef, title: string): PanelScreen {
       const paint = (list: Message[]): void => {
         const box = $("comm-msgs");
         if (!box || !current()) return;
-        const key = `${canModerate ? "m" : "-"}|${meId ?? ""}|${messagesFingerprint(list)}`;
+        const key = `${canModerate ? "m" : "-"}|${meId ?? ""}|${[...pins].join(",")}|${messagesFingerprint(list)}`;
         if (key === paintedKey) return;
         // Was the user pinned near the bottom before we re-render? If so, keep
         // them there; otherwise leave their scroll position untouched.
@@ -163,7 +175,7 @@ export function threadScreen(ref: ChatRef, title: string): PanelScreen {
           box.scrollHeight - box.scrollTop - box.clientHeight < 40;
         const labels = actionLabels();
         box.innerHTML = list.length
-          ? list.map((m) => renderMessage(m, { meId, canModerate, emotes: replaceEmotes }, labels)).join("")
+          ? list.map((m) => renderMessage(m, { meId, canModerate, pinned: pins.has(m.id), emotes: replaceEmotes }, labels)).join("")
           : `<div class="wd-empty">${esc(t("commNoMessages"))}</div>`;
         paintedKey = key;
         if (nearBottom) box.scrollTop = box.scrollHeight;
@@ -183,11 +195,31 @@ export function threadScreen(ref: ChatRef, title: string): PanelScreen {
         }
         const request = ++generation;
         try {
-          const result = await listMessages(ref);
+          // Detail already includes the latest 50 messages. Reuse that page
+          // periodically so role changes do not require reopening the thread.
+          const detail = detailId && Date.now() >= refreshAt ? await getChat(detailId) : null;
           if (!current() || generation !== request) return;
+          const result = detail?.recentMessages ?? await listMessages(ref);
+          if (!current() || generation !== request) return;
+          if (detail) {
+            const { role, isMuted, canPost } = detail.viewer;
+            blockComposer(isMuted || !canPost);
+            canModerate = role === "moderator" || role === "admin" || role === "owner";
+            pins = new Set(detail.pinnedMessageIds);
+            refreshAt = Date.now() + 30000;
+          }
+          if (!detailId) blockComposer(false);
           msgs = result;
-        } catch {
+        } catch (err) {
           if (!current() || generation !== request) return;
+          const status = (err as { status?: number })?.status;
+          if (status === 401 || status === 403 || status === 404) {
+            msgs = [];
+            pins.clear();
+            canModerate = false;
+            refreshAt = 0;
+            blockComposer(true);
+          }
           // A transient poll failure must not wipe a thread the user is
           // reading — only surface the error state when nothing is on screen.
           if (msgs.length) return;
@@ -200,31 +232,8 @@ export function threadScreen(ref: ChatRef, title: string): PanelScreen {
         syncRead();
       };
 
-      // Derive moderation ability for by-id threads from the chat detail (clan
-      // chats → clan role; a mod-opened modmail thread → viewer.role
-      // "moderator"). DM: stays false. Backend enforces regardless — this only
-      // gates which buttons we bother to show.
-      if (ref.kind === "clan") {
-        void getChat(ref.chatId)
-          .then((detail) => {
-            if (!current() || !detail) return;
-            const role = detail?.viewer?.role;
-            const blocked = detail.viewer.isMuted || !detail.viewer.canPost;
-            if (ta) ta.disabled = blocked;
-            if (sendBtn instanceof HTMLButtonElement) sendBtn.disabled = blocked;
-            canModerate = role === "moderator" || role === "admin" || role === "owner";
-            // canModerate is part of the paint key — repaints only on change.
-            if (msgs.length) paint(msgs);
-          })
-          .catch(() => {});
-      }
-
-      // Initial load (marks read once messages + the concrete id are known).
       void load();
 
-      // --- composer ---
-      const ta = $("comm-input") as HTMLTextAreaElement | null;
-      const sendBtn = $("comm-send");
       const emojiBtn = $("comm-emoji");
       const suggestEl = $("comm-mention-suggest");
 
@@ -377,14 +386,21 @@ export function threadScreen(ref: ChatRef, title: string): PanelScreen {
               toast(t("commMsgReport"), t("commActionFail"));
             }
           })();
-        } else if (action === "pin") {
+        } else if (action === "pin" || action === "unpin") {
+          if (!current() || !canModerate || changingPins.has(mid)) return;
+          changingPins.add(mid);
+          const on = action === "pin";
+          const label = t(on ? "commMsgPin" : "commMsgUnpin");
           void (async () => {
             try {
-              await pinMessage(cid, mid, true);
-              toast(t("commMsgPin"), t("commMsgPinOk"));
-              await load();
+              await pinMessage(cid, mid, on);
+              if (current()) toast(label, t(on ? "commMsgPinOk" : "commMsgUnpinOk"));
             } catch {
-              toast(t("commMsgPin"), t("commActionFail"));
+              if (current()) toast(label, t("commActionFail"));
+            } finally {
+              refreshAt = 0;
+              await load();
+              changingPins.delete(mid);
             }
           })();
         }

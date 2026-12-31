@@ -23,6 +23,8 @@ async fn fixture() -> (AppState, sqlx::PgPool) {
         "clan_memberships",
         "templates",
         "pinned_templates",
+        "pinned_messages",
+        "mod_audit_log",
         "chats",
         "messages",
         "chat_reads",
@@ -125,6 +127,55 @@ async fn clan_visibility_and_pins() {
         .await
         .unwrap();
     assert_eq!(last, newer);
+    use axum::{extract::Path, http::StatusCode};
+    sqlx::query("CREATE UNIQUE INDEX ON pg_temp.pinned_messages(chat_id,message_id)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let pin = |uid| {
+        chats::pin_message(
+            AuthUser { user_id: uid },
+            State(state.clone()),
+            Path((chat, older)),
+        )
+    };
+    let unpin = || {
+        chats::unpin_message(
+            AuthUser { user_id: user },
+            State(state.clone()),
+            Path((chat, older)),
+        )
+    };
+    let _ = pin(user).await.unwrap();
+    let _ = unpin().await.unwrap();
+    let _ = pin(user).await.unwrap();
+    sqlx::query("UPDATE pg_temp.clan_memberships SET clan_role='member'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(pin(user).await.unwrap_err().0, StatusCode::FORBIDDEN);
+    assert_eq!(unpin().await.unwrap_err().0, StatusCode::FORBIDDEN);
+    // Ownership alone does not grant access to a members-only chat.
+    assert_eq!(pin(owner).await.unwrap_err().0, StatusCode::FORBIDDEN);
+    sqlx::query("UPDATE pg_temp.clan_memberships SET clan_role='moderator'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let _ = chats::delete_message(
+        AuthUser { user_id: user },
+        State(state.clone()),
+        Path((chat, older)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pg_temp.pinned_messages")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(pin(user).await.unwrap_err().0, StatusCode::NOT_FOUND);
     for active in [true, false] {
         sqlx::query("UPDATE pg_temp.clan_memberships SET active=$1")
             .bind(active)

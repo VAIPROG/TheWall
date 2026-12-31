@@ -65,7 +65,7 @@ pub async fn build_detail(
              FROM messages m \
              LEFT JOIN users u ON u.id = m.author_id \
              WHERE m.chat_id = $1 AND m.deleted_at IS NULL \
-             ORDER BY m.created_at DESC \
+             ORDER BY m.created_at DESC, m.id DESC \
              LIMIT 1"
         ))
         .bind(chat.id)
@@ -92,7 +92,7 @@ pub async fn build_detail(
              FROM messages m \
              LEFT JOIN users u ON u.id = m.author_id \
              WHERE m.chat_id = $1 \
-             ORDER BY m.created_at DESC \
+             ORDER BY m.created_at DESC, m.id DESC \
              LIMIT $2"
         ),
     )
@@ -112,7 +112,9 @@ pub async fn build_detail(
 
     // Pinned message ids.
     let pinned_message_ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT message_id FROM pinned_messages WHERE chat_id = $1 ORDER BY pinned_at DESC",
+        "SELECT p.message_id FROM pinned_messages p
+         JOIN messages m ON m.id = p.message_id AND m.chat_id = p.chat_id
+         WHERE p.chat_id = $1 AND m.deleted_at IS NULL ORDER BY p.pinned_at DESC",
     )
     .bind(chat.id)
     .fetch_all(pool)
@@ -341,7 +343,8 @@ async fn build_participants_and_viewer(
                 )
                 .await
                 .or_500()?;
-                (true, is_muted, None)
+                let role = permissions::global_role_of(pool, viewer_id).await.or_500()?;
+                (true, is_muted, Some(role.as_str().to_string()))
             };
 
             let viewer_last_read: Option<Uuid> = sqlx::query_scalar::<_, Option<Uuid>>(

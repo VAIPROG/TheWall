@@ -160,3 +160,14 @@ function msg(over: Partial<Message> = {}): Message {
 }
 
 console.log("community-render: OK");
+
+{
+  const pinned = renderMessage(msg(), { canModerate: true, pinned: true });
+  assert.ok(pinned.includes('data-action="unpin"'));
+  assert.ok(!pinned.includes('data-action="pin"'));
+  const member = renderMessage(msg(), { pinned: true });
+  assert.ok(member.includes("📌"));
+  assert.ok(!member.includes('data-action="unpin"'));
+  const deleted = renderMessage(msg({ isDeleted: true }), { canModerate: true, pinned: true });
+  assert.ok(!deleted.includes("📌") && !deleted.includes('data-action="unpin"'));
+}
