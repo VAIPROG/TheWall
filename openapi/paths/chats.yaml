@@ -186,7 +186,10 @@ ChatMessageById:
     tags: [Chats]
     summary: Edit a message
     operationId: editChatMessage
-    description: Only the message author can edit.
+    description: |
+      Only the author with current chat access and no applicable mute can edit.
+      Pass expectedVersion to guard against concurrent edits. The response
+      contains the saved content and incremented version.
     parameters:
       - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
       - $ref: "../components/parameters/common.yaml#/ChatIdPath"
@@ -207,6 +210,14 @@ ChatMessageById:
           application/json:
             schema:
               $ref: "../components/schemas/chats.yaml#/Message"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
+      "409":
+        description: The message was deleted or its version has changed. Reload before editing.
+        content:
+          application/json:
+            schema:
+              $ref: "../components/schemas/common.yaml#/ErrorResponse"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
       "403":

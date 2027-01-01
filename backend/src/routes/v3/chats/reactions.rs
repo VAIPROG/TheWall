@@ -2,13 +2,13 @@
 //!   POST   /api/v3/chats/{cid}/messages/{mid}/reactions
 //!   DELETE /api/v3/chats/{cid}/messages/{mid}/reactions/{emoji}
 
+use crate::http_error::ResultExt;
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
 };
 use serde::Deserialize;
-use crate::http_error::ResultExt;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -54,8 +54,13 @@ pub async fn attach_reactions(
     .await
     .or_500()?;
 
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut by_id: std::collections::HashMap<_, _> =
+        messages.iter_mut().map(|m| (m.id, m)).collect();
     for (message_id, emoji, count, reacted_by_me) in rows {
-        if let Some(msg) = messages.iter_mut().find(|m| m.id == message_id) {
+        if let Some(msg) = by_id.get_mut(&message_id) {
             msg.reactions.push(Reaction {
                 emoji,
                 count,

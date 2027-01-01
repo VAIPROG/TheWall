@@ -35,6 +35,7 @@ async fn fixture() -> (AppState, sqlx::PgPool) {
         "clan_bans",
         "chats",
         "messages",
+        "message_reactions",
         "chat_reads",
     ] {
         sqlx::query(&format!(
@@ -604,4 +605,114 @@ async fn clan_directory_and_roster_pages() {
             .user_id,
         member
     );
+}
+
+#[tokio::test]
+#[ignore = "requires migrated PostgreSQL"]
+async fn chat_edits_and_unread_cursor() {
+    use crate::{
+        models::EditMessageReq, routes::v3::utils::chat_messages::chat_unread_and_last_message,
+    };
+    use axum::{Json, extract::Path, http::StatusCode};
+    let (state, pool) = fixture().await;
+    let chat = Uuid::new_v4();
+    let clan = Uuid::new_v4();
+    let user = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let first = Uuid::from_u128(1);
+    let second = Uuid::from_u128(2);
+    let mine = Uuid::from_u128(3);
+    sqlx::query("INSERT INTO pg_temp.chats(id,type,clan_id) VALUES ($1,'clan',$2)")
+        .bind(chat)
+        .bind(clan)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO pg_temp.clan_memberships(user_id,clan_id,clan_role,active) VALUES ($1,$2,'member',true)").bind(user).bind(clan).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO pg_temp.messages(id,chat_id,content,created_at,author_id)
+        VALUES ($1,$4,'first',NOW(),$5),($2,$4,'second',NOW(),$5),($3,$4,'original',NOW(),$6)",
+    )
+    .bind(first)
+    .bind(second)
+    .bind(mine)
+    .bind(chat)
+    .bind(other)
+    .bind(user)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let unread = || chat_unread_and_last_message(&pool, chat, user);
+    assert_eq!(unread().await.unwrap().0, 2);
+    sqlx::query(
+        "INSERT INTO pg_temp.chat_reads(chat_id,account_id,last_read_message_id) VALUES ($1,$2,$3)",
+    )
+    .bind(chat)
+    .bind(user)
+    .bind(first)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(unread().await.unwrap().0, 1);
+    sqlx::query("UPDATE pg_temp.messages SET deleted_at=now() WHERE id=$1")
+        .bind(second)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(unread().await.unwrap().0, 0);
+    sqlx::query(
+        "INSERT INTO pg_temp.message_reactions(message_id,account_id,emoji) VALUES ($1,$2,'ok')",
+    )
+    .bind(mine)
+    .bind(other)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let edit = |id, version| {
+        chats::edit_message(
+            AuthUser { user_id: user },
+            State(state.clone()),
+            Path((chat, id)),
+            Json(EditMessageReq {
+                content: "updated".into(),
+                expected_version: Some(version),
+            }),
+        )
+    };
+    assert_eq!(edit(first, 1).await.unwrap_err().0, StatusCode::FORBIDDEN);
+    let Json(saved) = edit(mine, 1).await.unwrap();
+    assert_eq!(saved.content, "updated");
+    assert_eq!(
+        (saved.version, saved.edit_count, saved.reactions.len()),
+        (2, 1, 1)
+    );
+    assert_eq!(edit(mine, 1).await.unwrap_err().0, StatusCode::CONFLICT);
+    sqlx::query(
+        "INSERT INTO pg_temp.restrictions(user_id,scope,clan_id,s_mute) VALUES ($1,'clan',$2,true)",
+    )
+    .bind(user)
+    .bind(clan)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(edit(mine, 2).await.unwrap_err().0, StatusCode::FORBIDDEN);
+    sqlx::query("UPDATE pg_temp.restrictions SET removed_at=now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE pg_temp.clan_memberships SET active=false")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(edit(mine, 2).await.unwrap_err().0, StatusCode::FORBIDDEN);
+    sqlx::query("UPDATE pg_temp.clan_memberships SET active=true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE pg_temp.messages SET deleted_at=now() WHERE id=$1")
+        .bind(mine)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(edit(mine, 2).await.unwrap_err().0, StatusCode::CONFLICT);
 }

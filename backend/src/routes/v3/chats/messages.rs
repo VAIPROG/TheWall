@@ -4,13 +4,13 @@
 //!   PATCH  /api/v3/chats/{cid}/messages/{mid}
 //!   DELETE /api/v3/chats/{cid}/messages/{mid}
 
+use crate::http_error::ResultExt;
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::StatusCode,
 };
 use uuid::Uuid;
-use crate::http_error::ResultExt;
 
 use crate::{
     AppState,
@@ -127,10 +127,8 @@ pub async fn send_message(
     )
     .await?;
 
-    let content = chat_messages::validate_message_content(
-        &body.content,
-        state.config.limits.message_chars,
-    )?;
+    let content =
+        chat_messages::validate_message_content(&body.content, state.config.limits.message_chars)?;
 
     if let Some(reply_id) = body.reply_to_id {
         chat_messages::ensure_reply_in_chat(&state.pool, reply_id, chat_id).await?;
@@ -161,66 +159,65 @@ pub async fn edit_message(
     Path((chat_id, message_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<EditMessageReq>,
 ) -> Result<Json<MessageView>, (StatusCode, String)> {
-    // Load the message (must belong to this chat).
-    let msg_row = sqlx::query_as::<_, crate::models::MessageV3>(
-        "SELECT id, chat_id, author_id, content, reply_to_id, \
-                edited_at, edit_count, deleted_at, deleted_by, \
-                is_system, version, created_at \
-         FROM messages WHERE id = $1 AND chat_id = $2",
+    let chat = load_chat(&state.pool, chat_id)
+        .await?
+        .ok_or_else(|| (StatusCode::NOT_FOUND, "chat not found".to_string()))?;
+    if !can_access_chat(&state.pool, auth.user_id, &chat).await? {
+        return Err((StatusCode::FORBIDDEN, "access denied".into()));
+    }
+    sanctions::check_sanctions(
+        &state.pool,
+        auth.user_id,
+        &[(sanctions::Sanction::Mute, chat.clan_id)],
     )
-    .bind(message_id)
-    .bind(chat_id)
-    .fetch_optional(&state.pool)
-    .await
-    .or_500()?
-    .ok_or_else(|| (StatusCode::NOT_FOUND, "message not found".to_string()))?;
+    .await?;
 
-    // AUTHOR-ONLY: no other role may edit.
-    if msg_row.author_id != Some(auth.user_id) {
-        return Err((
-            StatusCode::FORBIDDEN,
-            "you can only edit your own messages".to_string(),
-        ));
-    }
-
-    // Cannot edit a deleted message.
-    if msg_row.deleted_at.is_some() {
-        return Err((StatusCode::CONFLICT, "message deleted".to_string()));
-    }
-
-    // Optimistic concurrency check.
-    if let Some(ev) = body.expected_version {
-        if ev != msg_row.version {
-            return Err((StatusCode::CONFLICT, "version conflict".to_string()));
-        }
-    }
-
-    let content = chat_messages::validate_message_content(
-        &body.content,
-        state.config.limits.message_chars,
-    )?;
+    let content =
+        chat_messages::validate_message_content(&body.content, state.config.limits.message_chars)?;
     let cols = chat_messages::MESSAGE_COLUMNS;
 
+    // Read RETURNING directly: the parent SELECT sees the pre-update snapshot
+    // if it re-reads messages. Test ownership and version in the same write.
     let updated = sqlx::query_as::<_, MessageJoinRow>(&format!(
-        "WITH upd AS ( \
-             UPDATE messages \
-             SET content = $1, edited_at = NOW(), \
-                 edit_count = edit_count + 1, version = version + 1 \
-             WHERE id = $2 \
-             RETURNING id, chat_id, author_id, content, reply_to_id, \
-                       edited_at, edit_count, deleted_at, deleted_by, \
-                       is_system, version, created_at \
-         ) \
-         SELECT {cols} \
-         FROM messages m \
-         LEFT JOIN users u ON u.id = m.author_id \
-         WHERE m.id = (SELECT id FROM upd)"
+        r#"WITH upd AS (
+             UPDATE messages
+             SET content = $1, edited_at = NOW(),
+                 edit_count = edit_count + 1, version = version + 1
+             WHERE id = $2 AND chat_id = $3 AND author_id = $4
+               AND deleted_at IS NULL AND ($5::int IS NULL OR version = $5)
+             RETURNING id, chat_id, author_id, content, reply_to_id,
+                       edited_at, edit_count, deleted_at, deleted_by,
+                       is_system, version, created_at
+         )
+         SELECT {cols} FROM upd m LEFT JOIN users u ON u.id = m.author_id"#
     ))
     .bind(&content)
     .bind(message_id)
-    .fetch_one(&state.pool)
+    .bind(chat_id)
+    .bind(auth.user_id)
+    .bind(body.expected_version)
+    .fetch_optional(&state.pool)
     .await
     .or_500()?;
+    let Some(updated) = updated else {
+        let row: Option<(Option<Uuid>, bool)> = sqlx::query_as(
+            "SELECT author_id, deleted_at IS NOT NULL FROM messages WHERE id=$1 AND chat_id=$2",
+        )
+        .bind(message_id)
+        .bind(chat_id)
+        .fetch_optional(&state.pool)
+        .await
+        .or_500()?;
+        return Err(match row {
+            None => (StatusCode::NOT_FOUND, "message not found".into()),
+            Some((author, _)) if author != Some(auth.user_id) => (
+                StatusCode::FORBIDDEN,
+                "you can only edit your own messages".into(),
+            ),
+            Some((_, true)) => (StatusCode::CONFLICT, "message deleted".into()),
+            _ => (StatusCode::CONFLICT, "version conflict".into()),
+        });
+    };
 
     let mut view = updated.into_view();
     attach_reactions_one(&state.pool, auth.user_id, &mut view).await?;

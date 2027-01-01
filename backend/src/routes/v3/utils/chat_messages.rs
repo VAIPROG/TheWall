@@ -4,8 +4,8 @@
 //! reply checking, and unread/last-message computation so that the
 //! individual route files stay focused on HTTP semantics.
 
-use chrono::{DateTime, Utc};
 use crate::http_error::ResultExt;
+use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::{AppState, auth::AuthUser, models::MessageJoinRow};
@@ -33,7 +33,10 @@ pub fn validate_message_content(
 ) -> Result<String, (axum::http::StatusCode, String)> {
     let trimmed = content.trim();
     if trimmed.is_empty() {
-        return Err((axum::http::StatusCode::BAD_REQUEST, "content cannot be empty".to_string()));
+        return Err((
+            axum::http::StatusCode::BAD_REQUEST,
+            "content cannot be empty".to_string(),
+        ));
     }
     if trimmed.chars().count() > max_chars {
         return Err((
@@ -60,7 +63,10 @@ pub async fn ensure_reply_in_chat(
     .or_500()?;
 
     if exists.is_none() {
-        return Err((axum::http::StatusCode::BAD_REQUEST, "invalid reply_to_id".to_string()));
+        return Err((
+            axum::http::StatusCode::BAD_REQUEST,
+            "invalid reply_to_id".to_string(),
+        ));
     }
     Ok(())
 }
@@ -107,10 +113,12 @@ pub async fn chat_unread_and_last_message(
     chat_id: Uuid,
     viewer_id: Uuid,
 ) -> Result<(i64, Option<DateTime<Utc>>), (axum::http::StatusCode, String)> {
-    Ok(batch_chat_unread_and_last_message(pool, &[chat_id], viewer_id)
-        .await?
-        .remove(&chat_id)
-        .unwrap_or((0, None)))
+    Ok(
+        batch_chat_unread_and_last_message(pool, &[chat_id], viewer_id)
+            .await?
+            .remove(&chat_id)
+            .unwrap_or((0, None)),
+    )
 }
 
 /// Batch variant: unread count + last message timestamp for many chats.
@@ -120,26 +128,31 @@ pub async fn batch_chat_unread_and_last_message(
     pool: &sqlx::PgPool,
     chat_ids: &[Uuid],
     viewer_id: Uuid,
-) -> Result<std::collections::HashMap<Uuid, (i64, Option<DateTime<Utc>>)>, (axum::http::StatusCode, String)> {
+) -> Result<
+    std::collections::HashMap<Uuid, (i64, Option<DateTime<Utc>>)>,
+    (axum::http::StatusCode, String),
+> {
     let mut map = std::collections::HashMap::<Uuid, (i64, Option<DateTime<Utc>>)>::new();
     if chat_ids.is_empty() {
         return Ok(map);
     }
 
     let rows: Vec<(Uuid, Option<i64>, Option<DateTime<Utc>>)> = sqlx::query_as(
-        r#"SELECT
-             c.id AS chat_id,
+        r#"SELECT c.id,
+             CASE WHEN cursor_msg.id IS NULL THEN
              (SELECT COUNT(*) FROM messages m
-               WHERE m.chat_id = c.id
-                 AND m.author_id != $1
-                 AND m.deleted_at IS NULL
-                 AND (rs.last_read_message_id IS NULL OR
-                      (m.created_at, m.id) > (SELECT created_at, id FROM messages WHERE id = rs.last_read_message_id))),
+               WHERE m.chat_id = c.id AND m.author_id <> $1 AND m.deleted_at IS NULL)
+             ELSE
+             (SELECT COUNT(*) FROM messages m
+               WHERE m.chat_id = c.id AND m.author_id <> $1 AND m.deleted_at IS NULL
+                 AND (m.created_at, m.id) > (cursor_msg.created_at, cursor_msg.id))
+             END,
              (SELECT MAX(created_at) FROM messages
                WHERE chat_id = c.id AND deleted_at IS NULL)
            FROM unnest($2::uuid[]) AS c(id)
-           LEFT JOIN chat_reads rs
-             ON rs.chat_id = c.id AND rs.account_id = $1"#,
+           LEFT JOIN chat_reads rs ON rs.chat_id = c.id AND rs.account_id = $1
+           LEFT JOIN messages cursor_msg
+             ON cursor_msg.id = rs.last_read_message_id AND cursor_msg.chat_id = c.id"#,
     )
     .bind(viewer_id)
     .bind(chat_ids)
@@ -159,17 +172,20 @@ pub async fn require_can_post(
     auth: &AuthUser,
     chat_id: Uuid,
 ) -> Result<(), (axum::http::StatusCode, String)> {
-    let chat = crate::routes::v3::chats::resolve::load_chat(&state.pool, chat_id,
-    )
-    .await?
-    .ok_or((axum::http::StatusCode::NOT_FOUND, "chat not found".to_string()))?;
+    let chat = crate::routes::v3::chats::resolve::load_chat(&state.pool, chat_id)
+        .await?
+        .ok_or((
+            axum::http::StatusCode::NOT_FOUND,
+            "chat not found".to_string(),
+        ))?;
 
-    let can = crate::routes::v3::chats::resolve::can_access_chat(
-        &state.pool, auth.user_id, &chat,
-    )
-    .await?;
+    let can = crate::routes::v3::chats::resolve::can_access_chat(&state.pool, auth.user_id, &chat)
+        .await?;
     if !can {
-        return Err((axum::http::StatusCode::FORBIDDEN, "cannot access chat".to_string()));
+        return Err((
+            axum::http::StatusCode::FORBIDDEN,
+            "cannot access chat".to_string(),
+        ));
     }
 
     // Mute blocks posting but still allows modmail.
@@ -183,7 +199,10 @@ pub async fn require_can_post(
     .or_500()?;
 
     if muted && chat.chat_type != "modmail" {
-        return Err((axum::http::StatusCode::FORBIDDEN, "you are muted".to_string()));
+        return Err((
+            axum::http::StatusCode::FORBIDDEN,
+            "you are muted".to_string(),
+        ));
     }
 
     Ok(())

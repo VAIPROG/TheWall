@@ -3681,7 +3681,10 @@ paths:
         - Chats
       summary: Edit a message
       operationId: editChatMessage
-      description: Only the message author can edit.
+      description: |
+        Only the author with current chat access and no applicable mute can edit.
+        Pass expectedVersion to guard against concurrent edits. The response
+        contains the saved content and incremented version.
       parameters:
         - $ref: '#/components/parameters/ClientVersionHeader'
         - $ref: '#/components/parameters/ChatIdPath'
@@ -3702,12 +3705,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Message'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: The message was deleted or its version has changed. Reload before editing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
     delete:
       tags:
         - Chats
