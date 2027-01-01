@@ -1,3 +1,4 @@
+import { errorDlg } from "./dialog";
 import { cfg } from "./config";
 import { $ } from "./helpers";
 import { log } from "./log";
@@ -14,11 +15,11 @@ export function importShare(str: string): void {
     parsed = JSON.parse(atob(str.trim().replace("the-wall-dev://", "")));
   } catch (e: any) {
     log("IMPORT", "ERR", e.toString());
-    alert("Invalid the-wall-dev:// link");
+    void errorDlg("Invalid the-wall-dev:// link");
     return;
   }
   if (parsed.x == null || parsed.y == null || !parsed.src) {
-    alert("Invalid the-wall-dev:// link");
+    void errorDlg("Invalid the-wall-dev:// link");
     return;
   }
   const scale =
@@ -32,7 +33,7 @@ export function importShare(str: string): void {
     })
     .catch((e: any) => {
       log("IMPORT", "ERR", e.toString());
-      alert("Invalid the-wall-dev:// link");
+      void errorDlg("Invalid the-wall-dev:// link");
     });
 }
 
@@ -58,7 +59,7 @@ export function genShare(returnString: true): string | null;
 export function genShare(returnString?: boolean): string | null | void {
   const origSrc = overlayData.srcOrig || overlayData.src;
   if (!origSrc) {
-    if (!returnString) alert("Upload or import an image first");
+    if (!returnString) void errorDlg("Upload or import an image first");
     return returnString ? null : undefined;
   }
   const flexScaleEl = $("share-flex-scale") as HTMLInputElement | null;

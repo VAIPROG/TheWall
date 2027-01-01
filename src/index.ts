@@ -18,7 +18,6 @@ import {
   startAnnouncementPolling,
   loadAnnouncements,
 } from "./data";
-import { errorDlg, confirmDlg, promptDlg } from "./dialog";
 import { initEmotes } from "./emoji";
 import { startSiteChatEmotes } from "./site-chat-emotes";
 import { startSiteProfileInject } from "./site-profile-inject";
@@ -49,30 +48,6 @@ import { t, pluralize } from "./i18n";
   (window as any).__WALL_DEV_LOADED__ = true;
 
   log("BOOT", "OK", `The Wall Dev v${VERSION} — VAI_PROG`);
-
-  // Replace native alert/confirm/prompt with Win95-styled dialogs.
-  // These return Promises but the original APIs are sync. We monkeypatch with
-  // best-effort sync semantics: alert/confirm/prompt now show our dialog and
-  // return undefined/false/null synchronously — callers that await still work,
-  // and "fire-and-forget" alerts simply show the dialog asynchronously.
-  const w: any = window;
-  w.__nativeAlert = w.alert;
-  w.__nativeConfirm = w.confirm;
-  w.__nativePrompt = w.prompt;
-  w.alert = (msg: any) => {
-    // Page code (the site's own error paths included) sometimes calls
-    // `alert(err.message)` with the message missing — native alert would show
-    // the literal "undefined", and in our Win95 Error dialog that reads as an
-    // extension bug. Map nullish/empty to a generic line instead.
-    const text = msg == null ? "" : String(msg);
-    errorDlg(text.trim() ? text : "Unknown error (no message provided — see console)");
-  };
-  w.confirm = (msg: any) => {
-    return confirmDlg(String(msg)) as any;
-  };
-  w.prompt = (msg: any, def?: any) => {
-    return promptDlg(String(msg), def ? String(def) : "") as any;
-  };
 
   setThemeApplier(applyTheme);
 
