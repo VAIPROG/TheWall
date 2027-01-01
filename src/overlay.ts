@@ -226,7 +226,7 @@ function rasteriseFrame(outW: number, outH: number, animFrame: number): void {
     overlayData.h = outH;
     overlayData.cleanSrc = undefined; // template changed → drop clean-PNG cache
 
-    renderDiffOnly(data, outW, outH, cx);
+    renderDiffOnly(data, outW, outH);
   };
   img.src = overlayData.srcOrig || overlayData.src;
 }
@@ -256,7 +256,9 @@ export function renderOverlay(forceTemplateRebuild = false): void {
   } else {
     overlayData.w = outW;
     overlayData.h = outH;
-    renderDiffOnly(_cachedTemplateData!, outW, outH, _offCtx);
+    // A quick scale change back to the cached size cancels pending decodes.
+    _renderGen++;
+    renderDiffOnly(_cachedTemplateData!, outW, outH);
   }
 }
 
@@ -323,6 +325,7 @@ function animationTick(): void {
  * Ленивая (Lazy) генерация PNG чистой подложки — вызывается только при реальной необходимости
  */
 export function getCleanOverlaySrc(): string {
+  if (!_cachedTemplateData) return "";
   if (overlayData.cleanSrc) return overlayData.cleanSrc;
   if (_offCanvas) {
     overlayData.cleanSrc = _offCanvas.toDataURL("image/png");
@@ -348,7 +351,6 @@ function renderDiffOnly(
   data: ImageData,
   newW: number,
   newH: number,
-  cx: CanvasRenderingContext2D | null,
 ): void {
   const t0 = performance.now();
   const isCompact = !!cfg.compactMarkers;
@@ -360,20 +362,20 @@ function renderDiffOnly(
   // browser downscaled that 8× texture back into the 1× overlay box. An SVG
   // stays tiny, centres each dot exactly, and the GPU scales it cheaply at
   // any zoom. Classic mode shows the full quantised template, which the
-  // off-screen canvas (cx) already holds at 1:1 — read it back as a PNG.
+  // off-screen canvas already holds at 1:1 — read it back as a PNG.
   let url: string | null = null;
   if (isCompact) {
     url = renderCompactMarkersSvg(data, newW, newH);
   }
   if (!url) {
     // Full overlay, or dots hit the rect cap: fall back to the 1× template PNG.
-    url = cx ? cx.canvas.toDataURL("image/png") : null;
+    url = getCleanOverlaySrc();
   }
   if (!url) return;
 
   overlayData.src = url;
   if (overlayImg) {
-    overlayImg.src = url;
+    if (overlayImg.getAttribute("src") !== url) overlayImg.src = url;
     overlayImg.style.width = newW + "px";
     overlayImg.style.height = newH + "px";
     overlayImg.style.display = "block";
@@ -721,6 +723,8 @@ function readLiveRegion(
 }
 
 export function setOverlayImage(src: string, w: number, h: number, render = true): void {
+  _renderGen++;
+  overlayData.cleanSrc = undefined;
   overlayData.srcOrig = src;
   overlayData.origW = w;
   overlayData.origH = h;
@@ -768,6 +772,10 @@ export function clearOverlay(): void {
   // Invalidate any render already in flight (e.g. from a move/scale a moment
   // before Clear) so its onload drops instead of repopulating overlayData.src.
   _renderGen++;
+  if (_offCanvas) _offCanvas.width = 0;
+  _offCanvas = null;
+  _offCtx = null;
+  _offW = _offH = 0;
   overlayData = { x: 0, y: 0, w: 0, h: 0, src: "" };
   _cachedTemplateData = null;
   _cachedTemplateW = 0;

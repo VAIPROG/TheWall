@@ -16,6 +16,7 @@ import {
   togglePick,
   updateLockBtn,
   clearOverlay,
+  emitOverlayChanged,
   restartCompactMarkersRefresh,
 } from "../overlay";
 import { insertTemplate } from "../template-insert";
@@ -47,7 +48,12 @@ let _lastProgressSrc = "";
 
 export function applyScalePct(pct: number, immediate: boolean): void {
   const clamped = Math.max(5, Math.min(1000, Math.round(pct)));
+  const changed = cfg.overlayScale !== clamped / 100;
   cfg.overlayScale = clamped / 100;
+  if (changed && overlayData.src) {
+    emitOverlayChanged();
+    if (immediate) void flushOverlaySave();
+  }
   saveCfg();
   const valEl = $("scale-val");
   if (valEl) valEl.textContent = clamped + "%";
@@ -204,6 +210,9 @@ export function wireOverlay(win: HTMLElement): void {
   // apply immediately because they're discrete clicks.
   $("scale-range")!.addEventListener("input", (e: Event) => {
     applyScalePct(parseInt((e.target as HTMLInputElement).value) || 100, false);
+  });
+  $("scale-range")!.addEventListener("change", () => {
+    if (overlayData.src) void flushOverlaySave();
   });
   $("scale-input")?.addEventListener("change", (e: Event) => {
     applyScalePct(parseInt((e.target as HTMLInputElement).value) || 100, true);

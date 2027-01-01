@@ -16,7 +16,7 @@ try {
       page.setDefaultTimeout(10000);
       if (!live) {
         await page.route("**/*", route => route.request().url() === url
-          ? route.fulfill({ contentType: "text/html", body: "<!doctype html><body><canvas></canvas></body>" })
+          ? route.fulfill({ contentType: "text/html", body: "<!doctype html><body class='paint-layers'><canvas></canvas></body>" })
           : route.abort());
       }
       await page.addInitScript({ path: "dist/wall-core.js" });
@@ -60,6 +60,49 @@ try {
       await readout.waitFor({ state: "visible", timeout: 5000 });
       assert.equal(await readout.textContent(), before);
       if (!live) {
+        const rendered = page.locator("#walldev-overlay");
+        await page.waitForFunction(() => document.querySelector("#walldev-overlay")?.naturalWidth === 7);
+        const initial = await rendered.getAttribute("src");
+        const encodes = await page.evaluate(async () => {
+          const input = document.querySelector("#scale-input");
+          const original = HTMLCanvasElement.prototype.toDataURL;
+          let count = 0;
+          HTMLCanvasElement.prototype.toDataURL = function (...args) {
+            count++;
+            return original.apply(this, args);
+          };
+          try {
+            // Return to the cached size before the intermediate decode finishes.
+            for (const scale of [100, 200, 100]) {
+              input.value = String(scale);
+              input.dispatchEvent(new Event("change"));
+            }
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            return count;
+          } finally {
+            HTMLCanvasElement.prototype.toDataURL = original;
+          }
+        });
+        assert.equal(encodes, 0);
+        assert.equal(await rendered.getAttribute("src"), initial);
+        const scale = panel.locator("#scale-input");
+        await scale.fill("200");
+        await scale.dispatchEvent("change");
+        await page.waitForFunction(() => document.querySelector("#walldev-overlay")?.naturalWidth === 14);
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await readout.waitFor({ state: "visible" });
+        assert.equal(await scale.inputValue(), "200");
+        await page.waitForFunction(() => document.querySelector("#walldev-overlay")?.naturalWidth === 14);
+        const slider = panel.locator("#scale-range");
+        await slider.evaluate(el => {
+          el.value = "300";
+          el.dispatchEvent(new Event("input"));
+          el.dispatchEvent(new Event("change"));
+        });
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await readout.waitFor({ state: "visible" });
+        assert.equal(await slider.inputValue(), "300");
+        await page.waitForFunction(() => document.querySelector("#walldev-overlay")?.naturalWidth === 21);
         await panel.locator("#btn-clear-overlay").click();
         await page.locator("#walldev-dialogs .wd-ok").click();
         await panel.locator("#ov-card-empty").waitFor({ state: "visible" });
