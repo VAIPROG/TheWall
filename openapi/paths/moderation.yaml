@@ -303,7 +303,7 @@ ModerationAuditLog:
     parameters:
       - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
       - $ref: "../components/parameters/common.yaml#/PageParam"
-      - $ref: "../components/parameters/common.yaml#/PerPageParam"
+      - $ref: "../components/parameters/common.yaml#/PerPage50Param"
     security:
       - BearerAuth: []
       - ApiKeyAuth: []
@@ -314,6 +314,8 @@ ModerationAuditLog:
           application/json:
             schema:
               $ref: "../components/schemas/moderation.yaml#/AuditLogPage"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
       "403":

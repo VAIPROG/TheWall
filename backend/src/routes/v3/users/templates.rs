@@ -19,6 +19,7 @@ use crate::{
 #[derive(Debug, Deserialize)]
 pub struct UserTemplatesQuery {
     pub page: Option<i64>,
+    #[serde(alias = "perPage")]
     pub per_page: Option<i64>,
 }
 
@@ -30,9 +31,8 @@ pub async fn get_user_templates(
 ) -> Result<Json<TemplatePage>, (StatusCode, String)> {
     let target_id = resolve_user_ref(&state.pool, &user_ref, auth.user_id).await?;
 
-    let page = q.page.unwrap_or(1).max(1);
-    let per_page = q.per_page.unwrap_or(20).clamp(1, 100);
-    let offset = (page - 1) * per_page;
+    let pagination = crate::routes::v3::utils::pagination::PageParams::new(q.page, q.per_page, 20, 100)?;
+    let (page, per_page, offset) = (pagination.page, pagination.per_page, pagination.offset);
 
     // Visibility: owner sees everything; others see only public approved templates
     // and clan templates they share a clan with.
@@ -68,7 +68,7 @@ pub async fn get_user_templates(
                          WHERE user_id = $2 AND active = TRUE
                       ))
               )
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT $3 OFFSET $4"#,
     )
     .bind(target_id)
@@ -79,7 +79,7 @@ pub async fn get_user_templates(
     .await
     .or_500()?;
 
-    let total_pages = if per_page > 0 { (total + per_page - 1) / per_page } else { 0 };
+    let total_pages = pagination.total_pages(total);
 
     Ok(Json(TemplatePage { items: rows, page, per_page, total, total_pages }))
 }

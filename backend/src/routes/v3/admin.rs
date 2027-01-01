@@ -808,6 +808,7 @@ pub async fn admin_impersonate_user(
 #[derive(Debug, Deserialize)]
 pub struct AdminAuditQuery {
     pub page: Option<i64>,
+    #[serde(alias = "perPage")]
     pub per_page: Option<i64>,
     pub action: Option<String>,
     pub target_type: Option<String>,
@@ -820,9 +821,8 @@ pub async fn admin_audit_log(
 ) -> Result<Json<AuditLogPage>, (StatusCode, String)> {
     require_role(&state.pool, auth.user_id, GlobalRole::Moderator).await?;
 
-    let page = q.page.unwrap_or(1).max(1);
-    let per_page = q.per_page.unwrap_or(20).clamp(1, 100);
-    let offset = (page - 1) * per_page;
+    let pagination = crate::routes::v3::utils::pagination::PageParams::new(q.page, q.per_page, 20, 100)?;
+    let (page, per_page, offset) = (pagination.page, pagination.per_page, pagination.offset);
 
     use sqlx::QueryBuilder;
 
@@ -859,7 +859,7 @@ pub async fn admin_audit_log(
         rows_qb.push(" AND a.target_type ILIKE ");
         rows_qb.push_bind(format!("%{}%", target_type));
     }
-    rows_qb.push(" ORDER BY a.created_at DESC LIMIT ");
+    rows_qb.push(" ORDER BY a.created_at DESC, a.id DESC LIMIT ");
     rows_qb.push_bind(per_page);
     rows_qb.push(" OFFSET ");
     rows_qb.push_bind(offset);
@@ -870,7 +870,7 @@ pub async fn admin_audit_log(
         .await
         .or_500()?;
 
-    let total_pages = (total + per_page - 1) / per_page;
+    let total_pages = pagination.total_pages(total);
     let items = rows.into_iter().map(AuditLogEntry::from_row).collect();
 
     Ok(Json(AuditLogPage {
@@ -1285,9 +1285,8 @@ pub async fn admin_list_users(
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     require_role(&state.pool, auth.user_id, GlobalRole::Admin).await?;
 
-    let limit = params.limit.unwrap_or(50).clamp(1, 200);
-    let page = params.page.unwrap_or(1).max(1);
-    let offset = (page - 1) * limit;
+    let pagination = crate::routes::v3::utils::pagination::PageParams::new(params.page, params.limit, 50, 200)?;
+    let (page, limit, offset) = (pagination.page, pagination.per_page, pagination.offset);
     // Wrap the search term in wildcards for ILIKE; empty/whitespace → no filter.
     let q = params
         .q
@@ -1319,7 +1318,7 @@ pub async fn admin_list_users(
              FROM users
             WHERE ($1::text IS NULL OR username ILIKE $1 OR display_name ILIKE $1 OR external_id ILIKE $1)
               AND ($2::text IS NULL OR global_role = $2 OR ($2 = 'member' AND global_role = 'user'))
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT $3 OFFSET $4"#,
     )
     .bind(&q)

@@ -279,8 +279,14 @@ ClanMember:
 
 ClanMemberPage:
   allOf:
-    - $ref: "#/ClanMember"
     - $ref: "./common.yaml#/Pagination"
+    - type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/ClanMember"
 
 ClanMemberRoleUpdate:
   type: object
@@ -445,8 +451,14 @@ ClanRoleApplication:
 
 ClanPage:
   allOf:
-    - $ref: "#/Clan"
     - $ref: "./common.yaml#/Pagination"
+    - type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/Clan"
 
 ClanStats:
   type: object

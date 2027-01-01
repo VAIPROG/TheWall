@@ -190,6 +190,7 @@ async fn remove_clan_ban(
 #[derive(Debug, Deserialize)]
 pub struct ListRestrictionsQuery {
     pub page: Option<i64>,
+    #[serde(alias = "perPage")]
     pub per_page: Option<i64>,
     pub scope: Option<String>,
     pub user_id: Option<Uuid>,
@@ -199,6 +200,7 @@ pub struct ListRestrictionsQuery {
 #[derive(Debug, Deserialize)]
 pub struct UserRestrictionsQuery {
     pub page: Option<i64>,
+    #[serde(alias = "perPage")]
     pub per_page: Option<i64>,
     /// true → only active (not lifted, not expired); false → only inactive.
     pub active: Option<bool>,
@@ -232,9 +234,8 @@ pub async fn list_restrictions(
         return Err((StatusCode::FORBIDDEN, "moderator required".to_string()));
     }
 
-    let page = q.page.unwrap_or(1).max(1);
-    let per_page = q.per_page.unwrap_or(50).clamp(1, 100);
-    let offset = (page - 1) * per_page;
+    let pagination = crate::routes::v3::utils::pagination::PageParams::new(q.page, q.per_page, 50, 100)?;
+    let (page, per_page, offset) = (pagination.page, pagination.per_page, pagination.offset);
 
     let active_clause = active_clause(q.active);
 
@@ -262,7 +263,7 @@ pub async fn list_restrictions(
             WHERE ($1::text IS NULL OR scope = $1)
               AND ($2::uuid IS NULL OR user_id = $2)
               {active_clause}
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT $3 OFFSET $4"#
     );
     let rows = sqlx::query_as::<_, RestrictionRow>(&rows_sql)
@@ -275,11 +276,7 @@ pub async fn list_restrictions(
         .or_500()?;
 
     let items = rows.into_iter().map(RestrictionView::from_row).collect();
-    let total_pages = if per_page > 0 {
-        (total + per_page - 1) / per_page
-    } else {
-        0
-    };
+    let total_pages = pagination.total_pages(total);
 
     Ok(Json(RestrictionPage {
         items,
@@ -561,9 +558,8 @@ pub async fn user_restrictions(
         }
     }
 
-    let page = q.page.unwrap_or(1).max(1);
-    let per_page = q.per_page.unwrap_or(50).clamp(1, 100);
-    let offset = (page - 1) * per_page;
+    let pagination = crate::routes::v3::utils::pagination::PageParams::new(q.page, q.per_page, 50, 100)?;
+    let (page, per_page, offset) = (pagination.page, pagination.per_page, pagination.offset);
 
     let active_clause = active_clause(q.active);
 
@@ -581,7 +577,7 @@ pub async fn user_restrictions(
              FROM restrictions
             WHERE user_id = $1
             {active_clause}
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT $2 OFFSET $3"#
     );
     let rows = sqlx::query_as::<_, RestrictionRow>(&rows_sql)
@@ -593,11 +589,7 @@ pub async fn user_restrictions(
         .or_500()?;
 
     let items = rows.into_iter().map(RestrictionView::from_row).collect();
-    let total_pages = if per_page > 0 {
-        (total + per_page - 1) / per_page
-    } else {
-        0
-    };
+    let total_pages = pagination.total_pages(total);
 
     Ok(Json(RestrictionPage {
         items,

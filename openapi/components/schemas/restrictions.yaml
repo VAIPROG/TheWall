@@ -200,5 +200,11 @@ RestrictionUpdate:
 
 RestrictionPage:
   allOf:
-    - $ref: "./restrictions.yaml#/RestrictionSet"
     - $ref: "./common.yaml#/Pagination"
+    - type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "./restrictions.yaml#/RestrictionSet"

@@ -10,8 +10,7 @@ Notifications:
     description: |
       Offset-paginated list of the caller's notifications, newest first.
       Dismissed notifications are excluded. Filter by read/unread state via
-      `read`. NOTE — this endpoint's pagination parameters use snake_case
-      (`per_page`), unlike most of the V3 API.
+      `read`. Both `per_page` and `perPage` are accepted.
     parameters:
       - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
       - name: page
@@ -44,6 +43,8 @@ Notifications:
           application/json:
             schema:
               $ref: "../components/schemas/notifications.yaml#/NotificationPage"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
 

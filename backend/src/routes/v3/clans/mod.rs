@@ -44,7 +44,7 @@ use uuid::Uuid;
 
 use crate::{
     models::{ClanModerationState, ClanStats, ClanV3, ClanView, ClanViewerContext},
-    routes::v3::utils::permissions::{clan_role_of, effective_clan_role},
+    routes::v3::utils::permissions::{ClanRole, GlobalRole, combine_roles},
 };
 
 pub(crate) const NATIVE_SOURCE: &str = "the-wall-dev";
@@ -74,33 +74,67 @@ pub(crate) async fn build_clan_view(
     viewer_id: Option<Uuid>,
     clan: ClanV3,
 ) -> Result<ClanView, (StatusCode, String)> {
-    // ── member count ──────────────────────────────────────────────────────────
-    let member_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM clan_memberships WHERE clan_id = $1 AND active = TRUE",
+    let mut views = build_clan_views(pool, viewer_id, vec![clan]).await?;
+    views
+        .pop()
+        .ok_or_else(|| (StatusCode::NOT_FOUND, "clan not found".into()))
+}
+
+#[derive(sqlx::FromRow)]
+struct ClanContext {
+    member_count: i64,
+    template_count: i64,
+    chat_id: Option<Uuid>,
+    actual_role: Option<String>,
+    global_role: Option<String>,
+    pending: bool,
+    invited: bool,
+}
+
+/// One round trip per page. Ordinality keeps the results aligned with the
+/// requested order, including ties in the caller's sort key.
+async fn build_clan_views(
+    pool: &PgPool,
+    viewer_id: Option<Uuid>,
+    clans: Vec<ClanV3>,
+) -> Result<Vec<ClanView>, (StatusCode, String)> {
+    if clans.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<_> = clans.iter().map(|c| c.id).collect();
+    let contexts = sqlx::query_as::<_, ClanContext>(
+        r#"WITH page AS (SELECT * FROM unnest($1::uuid[]) WITH ORDINALITY AS p(id, pos))
+           SELECT
+             (SELECT count(*) FROM clan_memberships WHERE clan_id=p.id AND active) AS member_count,
+             (SELECT count(*) FROM templates WHERE clan_id=p.id AND scope='clan') AS template_count,
+             (SELECT id FROM chats WHERE type='clan' AND clan_id=p.id ORDER BY id LIMIT 1) AS chat_id,
+             (SELECT clan_role FROM clan_memberships WHERE user_id=$2 AND clan_id=p.id AND active LIMIT 1) AS actual_role,
+             (SELECT global_role FROM users WHERE id=$2) AS global_role,
+             EXISTS(SELECT 1 FROM clan_join_applications WHERE clan_id=p.id AND applicant_id=$2 AND status='pending') AS pending,
+             EXISTS(SELECT 1 FROM clan_invites WHERE clan_id=p.id AND target_user_id=$2
+                    AND (expires_at IS NULL OR expires_at>NOW())
+                    AND (max_uses IS NULL OR use_count<max_uses)) AS invited
+           FROM page p ORDER BY p.pos"#,
     )
-    .bind(clan.id)
-    .fetch_one(pool)
+    .bind(ids)
+    .bind(viewer_id)
+    .fetch_all(pool)
     .await
     .or_500()?;
+    Ok(clans
+        .into_iter()
+        .zip(contexts)
+        .map(|(clan, context)| clan_view(viewer_id, clan, context))
+        .collect())
+}
 
-    // ── template count ────────────────────────────────────────────────────────
-    let template_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM templates WHERE clan_id = $1 AND scope = 'clan'",
-    )
-    .bind(clan.id)
-    .fetch_one(pool)
-    .await
-    .or_500()?;
-
-    // ── chat_id (do NOT create; None if absent) ───────────────────────────────
-    let chat_id: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM chats WHERE type = 'clan' AND clan_id = $1",
-    )
-    .bind(clan.id)
-    .fetch_optional(pool)
-    .await
-    .or_500()?;
-
+fn clan_view(viewer_id: Option<Uuid>, clan: ClanV3, context: ClanContext) -> ClanView {
+    let ClanContext {
+        member_count,
+        template_count,
+        chat_id,
+        ..
+    } = context;
     // ── moderation (parse jsonb) ──────────────────────────────────────────────
     let moderation: Option<ClanModerationState> = {
         let locked_fields: Vec<String> = clan
@@ -151,68 +185,31 @@ pub(crate) async fn build_clan_view(
 
     // ── viewer context ────────────────────────────────────────────────────────
     let viewer: Option<ClanViewerContext> = if let Some(uid) = viewer_id {
-        let actual_role = clan_role_of(pool, uid, clan.id)
-            .await
-            .or_500()?;
-
-        let effective = effective_clan_role(pool, uid, clan.id)
-            .await
-            .or_500()?;
-
-        let is_active_member: Option<bool> = sqlx::query_scalar(
-            "SELECT TRUE FROM clan_memberships WHERE user_id = $1 AND clan_id = $2 AND active = TRUE",
-        )
-        .bind(uid)
-        .bind(clan.id)
-        .fetch_optional(pool)
-        .await
-        .or_500()?;
-
-        let is_owner = clan.owner_id == Some(uid);
-
-        let membership_status = if is_owner || is_active_member.is_some() {
-            "member".to_string()
+        let actual_role = if clan.owner_id == Some(uid) {
+            Some(ClanRole::Owner)
         } else {
-            // Check for pending join application
-            let is_pending: Option<bool> = sqlx::query_scalar(
-                "SELECT TRUE FROM clan_join_applications WHERE clan_id = $1 AND applicant_id = $2 AND status = 'pending'",
-            )
-            .bind(clan.id)
-            .bind(uid)
-            .fetch_optional(pool)
-            .await
-            .or_500()?;
-
-            if is_pending.is_some() {
-                "pending".to_string()
-            } else {
-                // Check for an unexpired direct invite targeting this viewer
-                let is_invited: Option<bool> = sqlx::query_scalar(
-                    r#"SELECT TRUE FROM clan_invites
-                       WHERE clan_id = $1
-                         AND target_user_id = $2
-                         AND (expires_at IS NULL OR expires_at > NOW())
-                         AND (max_uses IS NULL OR use_count < max_uses)"#,
-                )
-                .bind(clan.id)
-                .bind(uid)
-                .fetch_optional(pool)
-                .await
-                .or_500()?;
-
-                if is_invited.is_some() {
-                    "invited".to_string()
-                } else {
-                    "none".to_string()
-                }
-            }
+            context.actual_role.as_deref().map(ClanRole::from_str)
         };
+        let effective = context
+            .global_role
+            .as_deref()
+            .and_then(|role| combine_roles(GlobalRole::from_str(role), actual_role));
+        let membership_status = if actual_role.is_some() {
+            "member"
+        } else if context.pending {
+            "pending"
+        } else if context.invited {
+            "invited"
+        } else {
+            "none"
+        }
+        .to_string();
 
         let role_str = actual_role.map(|r| r.as_str().to_string());
         let can_manage_members = effective.map(|r| r.is_admin()).unwrap_or(false);
         let can_manage_settings = effective.map(|r| r.is_admin()).unwrap_or(false);
         let can_moderate_chat = effective.map(|r| r.is_moderator()).unwrap_or(false);
-        let can_post_templates = is_owner || is_active_member.is_some();
+        let can_post_templates = actual_role.is_some();
 
         Some(ClanViewerContext {
             role: role_str,
@@ -226,7 +223,7 @@ pub(crate) async fn build_clan_view(
         None
     };
 
-    Ok(ClanView {
+    ClanView {
         id: clan.id,
         name: clan.name,
         description: clan.description.unwrap_or_default(),
@@ -254,5 +251,5 @@ pub(crate) async fn build_clan_view(
         owner_verified_at: clan.owner_verified_at,
         viewer,
         moderation,
-    })
+    }
 }

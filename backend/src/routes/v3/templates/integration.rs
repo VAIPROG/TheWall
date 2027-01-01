@@ -20,6 +20,8 @@ async fn fixture() -> (AppState, sqlx::PgPool) {
     for table in [
         "users",
         "clans",
+        "clan_invites",
+        "clan_join_applications",
         "clan_memberships",
         "templates",
         "server_config",
@@ -509,4 +511,97 @@ async fn template_review_version_and_delivery() {
     );
     let counts:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM pg_temp.mailbox_items),(SELECT count(*) FROM pg_temp.mod_audit_log),(SELECT count(*) FROM pg_temp.notifications)").fetch_one(&pool).await.unwrap();
     assert_eq!(counts, (2, 2, 0));
+}
+
+#[tokio::test]
+#[ignore = "requires migrated PostgreSQL"]
+async fn clan_directory_and_roster_pages() {
+    use crate::routes::v3::clans;
+    use axum::{extract::Path, http::StatusCode};
+    use serde_json::json;
+    let (state, pool) = fixture().await;
+    let owner = Uuid::new_v4();
+    let member = Uuid::new_v4();
+    let clan = Uuid::from_u128(1);
+    let other = Uuid::from_u128(2);
+    sqlx::query("INSERT INTO pg_temp.users(id,external_id,username,global_role) VALUES ($1,'a','a','user'),($2,'b','b','user')")
+        .bind(owner).bind(member).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO pg_temp.clans(id,source,external_id,name,owner_id,discoverable) VALUES ($1,'wall','x','test',$3,true),($2,'wall','y','test',NULL,true)")
+        .bind(clan).bind(other).bind(owner).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO pg_temp.clan_memberships(user_id,clan_id,clan_role,active,joined_at) VALUES ($1,$3,'member',true,now()),($2,$3,'member',true,now()-interval '1 day')")
+        .bind(owner).bind(member).bind(clan).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO pg_temp.clan_invites(clan_id,target_user_id,code) VALUES($1,$2,'test')",
+    )
+    .bind(other)
+    .bind(owner)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let auth = || AuthUser { user_id: owner };
+    let list = |q| {
+        clans::list_clans(
+            auth(),
+            State(state.clone()),
+            Query(serde_json::from_value(q).unwrap()),
+        )
+    };
+    let page = list(json!({"per_page":2,"sortBy":"name"})).await.unwrap().0;
+    assert_eq!(page.per_page, 2);
+    assert_eq!(page.items[0].id, clan);
+    assert_eq!(page.items[0].member_count, 2);
+    assert!(page.items[0].viewer.as_ref().unwrap().can_manage_members);
+    assert_eq!(
+        page.items[1].viewer.as_ref().unwrap().membership_status,
+        "invited"
+    );
+    assert_eq!(
+        list(json!({"page":i64::MAX,"perPage":2}))
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    sqlx::query("INSERT INTO pg_temp.clan_join_applications(clan_id,applicant_id) VALUES($1,$2)")
+        .bind(other)
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let page = list(json!({"search":"test","perPage":1,"page":2,"sortBy":"name"}))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(page.total_pages, 2);
+    assert_eq!(
+        page.items[0].viewer.as_ref().unwrap().membership_status,
+        "pending"
+    );
+    let mine = clans::get_my_clans(auth(), State(state.clone()))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0].id, clan);
+    let roster = |q| {
+        clans::list_members(
+            auth(),
+            State(state.clone()),
+            Path(clan),
+            Query(serde_json::from_value(q).unwrap()),
+        )
+    };
+    assert_eq!(
+        roster(json!({"perPage":1})).await.unwrap().0.items[0].user_id,
+        owner
+    );
+    assert_eq!(
+        roster(json!({"per_page":1,"page":2}))
+            .await
+            .unwrap()
+            .0
+            .items[0]
+            .user_id,
+        member
+    );
 }

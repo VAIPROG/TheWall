@@ -772,6 +772,8 @@ TemplatesPinned:
           application/json:
             schema:
               $ref: "../components/schemas/templates.yaml#/TemplatePage"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
 

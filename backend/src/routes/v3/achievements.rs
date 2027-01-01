@@ -43,6 +43,7 @@ pub struct CatalogQuery {
 pub struct GrantsQuery {
     pub user_id: Option<Uuid>,
     pub page: Option<i64>,
+    #[serde(alias = "perPage")]
     pub per_page: Option<i64>,
 }
 
@@ -275,9 +276,8 @@ pub async fn admin_grants(
 ) -> Result<Json<Vec<AchievementGrant>>, (StatusCode, String)> {
     permissions::require_admin(&auth, &state.pool).await?;
 
-    let page = q.page.unwrap_or(1).max(1);
-    let per_page = q.per_page.unwrap_or(50).clamp(1, 100);
-    let offset = (page - 1) * per_page;
+    let pagination = crate::routes::v3::utils::pagination::PageParams::new(q.page, q.per_page, 50, 100)?;
+    let (per_page, offset) = (pagination.per_page, pagination.offset);
 
     let rows: Vec<GrantWithCatalogRow> = if let Some(uid) = q.user_id {
         sqlx::query_as(
@@ -288,7 +288,7 @@ pub async fn admin_grants(
                  FROM achievement_grants g
                  JOIN achievements a ON a.id = g.achievement_id
                 WHERE g.user_id = $1
-             ORDER BY g.granted_at DESC
+             ORDER BY g.granted_at DESC, g.id DESC
              LIMIT $2 OFFSET $3"#,
         )
         .bind(uid)
@@ -304,7 +304,7 @@ pub async fn admin_grants(
                  g.id as grant_id, g.user_id, g.achievement_id, g.source, g.source_id, g.reason, g.metadata, g.granted_at
                  FROM achievement_grants g
                  JOIN achievements a ON a.id = g.achievement_id
-             ORDER BY g.granted_at DESC
+             ORDER BY g.granted_at DESC, g.id DESC
              LIMIT $1 OFFSET $2"#,
         )
         .bind(per_page)

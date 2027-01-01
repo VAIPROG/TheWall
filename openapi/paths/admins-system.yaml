@@ -134,6 +134,8 @@ AdminAuditLog:
           application/json:
             schema:
               $ref: "../components/schemas/moderation.yaml#/AuditLogPage"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
       "403":

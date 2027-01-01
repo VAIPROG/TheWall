@@ -220,8 +220,14 @@ AuditLogEntry:
 
 AuditLogPage:
   allOf:
-    - $ref: "./moderation.yaml#/AuditLogEntry"
     - $ref: "./common.yaml#/Pagination"
+    - type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "./moderation.yaml#/AuditLogEntry"
 
 ClanTakedownRequest:
   type: object

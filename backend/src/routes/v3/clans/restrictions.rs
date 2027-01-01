@@ -22,6 +22,7 @@ use super::load_clan;
 #[derive(Debug, Deserialize)]
 pub struct RestrictionsQuery {
     pub page: Option<i64>,
+    #[serde(alias = "perPage")]
     pub per_page: Option<i64>,
 }
 
@@ -49,9 +50,8 @@ pub async fn list_clan_restrictions(
         return Err((StatusCode::FORBIDDEN, "clan moderator required".to_string()));
     }
 
-    let page = q.page.unwrap_or(1).max(1);
-    let per_page = q.per_page.unwrap_or(50).clamp(1, 100);
-    let offset = (page - 1) * per_page;
+    let pagination = crate::routes::v3::utils::pagination::PageParams::new(q.page, q.per_page, 50, 100)?;
+    let (page, per_page, offset) = (pagination.page, pagination.per_page, pagination.offset);
 
     let total: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM restrictions WHERE scope = 'clan' AND clan_id = $1",
@@ -67,7 +67,7 @@ pub async fn list_clan_restrictions(
                   s_send_reports, s_send_modmail, removed_at, removed_by, created_at
              FROM restrictions
             WHERE scope = 'clan' AND clan_id = $1
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT $2 OFFSET $3"#,
     )
     .bind(clan_id)
@@ -78,7 +78,7 @@ pub async fn list_clan_restrictions(
     .or_500()?;
 
     let items = rows.into_iter().map(RestrictionView::from_row).collect();
-    let total_pages = if per_page > 0 { (total + per_page - 1) / per_page } else { 0 };
+    let total_pages = pagination.total_pages(total);
 
     Ok(Json(RestrictionPage { items, page, per_page, total, total_pages }))
 }

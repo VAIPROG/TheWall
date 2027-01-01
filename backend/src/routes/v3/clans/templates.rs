@@ -20,6 +20,7 @@ use super::load_clan;
 #[derive(Debug, Deserialize)]
 pub struct ClanTemplatesQuery {
     pub page: Option<i64>,
+    #[serde(alias = "perPage")]
     pub per_page: Option<i64>,
 }
 
@@ -54,9 +55,8 @@ pub async fn list_clan_templates(
         .ok_or_else(|| (StatusCode::NOT_FOUND, "clan not found".to_string()))?;
 
     // ── pagination params ─────────────────────────────────────────────────────
-    let page = q.page.unwrap_or(1).max(1);
-    let per_page = q.per_page.unwrap_or(50).clamp(1, 100);
-    let offset = (page - 1) * per_page;
+    let pagination = crate::routes::v3::utils::pagination::PageParams::new(q.page, q.per_page, 50, 100)?;
+    let (page, per_page, offset) = (pagination.page, pagination.per_page, pagination.offset);
 
     // ── total count ───────────────────────────────────────────────────────────
     // Visibility: owner's own templates, OR approved public, OR clan-scoped for
@@ -82,7 +82,7 @@ pub async fn list_clan_templates(
     .await
     .or_500()?;
 
-    let total_pages = if per_page > 0 { (total + per_page - 1) / per_page } else { 0 };
+    let total_pages = pagination.total_pages(total);
 
     // ── fetch page ────────────────────────────────────────────────────────────
     let items = sqlx::query_as::<_, TemplateSummary>(
@@ -100,7 +100,7 @@ pub async fn list_clan_templates(
                          WHERE user_id = $2 AND active = TRUE
                       )
               )
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT $3 OFFSET $4"#,
     )
     .bind(clan_id)

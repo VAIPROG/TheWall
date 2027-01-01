@@ -130,12 +130,9 @@ pub async fn list_reports(
 ) -> Result<Json<ReportPage>, (StatusCode, String)> {
     permissions::require_moderator(&auth, &state.pool).await?;
 
-    let page = q.page.unwrap_or(1).max(1);
-    let per_page = q.per_page.unwrap_or(20).clamp(1, 100);
+    let pagination = crate::routes::v3::utils::pagination::PageParams::new(q.page, q.per_page, 20, 100)?;
+    let (page, per_page, offset) = (pagination.page, pagination.per_page, pagination.offset);
     let bad = |msg: &str| (StatusCode::BAD_REQUEST, msg.to_owned());
-    let offset = (page - 1)
-        .checked_mul(per_page)
-        .ok_or_else(|| bad("page too large"))?;
     if q.assigned_mod_id.is_some() && q.unassigned == Some(true) {
         return Err(bad("assigned_mod_id conflicts with unassigned"));
     }
@@ -178,11 +175,7 @@ pub async fn list_reports(
         .or_500()?;
 
     let items = rows.into_iter().map(ReportView::from_row).collect();
-    let total_pages = if per_page > 0 {
-        (total + per_page - 1) / per_page
-    } else {
-        0
-    };
+    let total_pages = pagination.total_pages(total);
 
     Ok(Json(ReportPage {
         items,

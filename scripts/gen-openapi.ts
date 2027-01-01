@@ -30,11 +30,37 @@ export function operations(src: string): Set<string> {
   return result;
 }
 
+interface Schema {
+  $ref?: string;
+  type?: string;
+  required?: string[];
+  properties?: Record<string, Schema>;
+  items?: Schema;
+  allOf?: Schema[];
+}
+
+// Offset pages serialize a collection alongside pagination metadata.
+// A direct allOf reference to the row schema incorrectly flattens one item.
+export function verifyPage(name: string, schema: Schema) {
+  const parts = [schema, ...(schema.allOf ?? [])];
+  const hasItems = parts.some(p => p.required?.includes("items"));
+  const array = parts.find(p => p.properties?.items)?.properties?.items;
+  if (!hasItems || array?.type !== "array" || !array.items) {
+    throw Error(name + " must declare a required items array with an item schema");
+  }
+}
+
 export function verifyBundle(file: string) {
   const routes = operations(readFileSync(join(import.meta.dir, "../backend/src/main.rs"), "utf8"));
   const spec = Bun.YAML.parse(readFileSync(file, "utf8")) as {
     paths: Record<string, Record<string, unknown>>;
+    components: { schemas: Record<string, Schema> };
   };
+  for (const [name, schema] of Object.entries(spec.components.schemas)) {
+    if (schema.properties?.perPage || schema.allOf?.some(p => p.$ref === "#/components/schemas/Pagination")) {
+      if (name !== "Pagination") verifyPage(name, schema);
+    }
+  }
   const docs = new Set<string>();
   for (const [path, item] of Object.entries(spec.paths)) {
     for (const key of Object.keys(item)) if (verbs.test(key)) docs.add(key + " " + normalize(path));

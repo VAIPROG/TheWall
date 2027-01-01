@@ -35,6 +35,7 @@ const SUMMARY_COLS: &str = r#"
 #[derive(Debug, Deserialize)]
 pub struct PinnedQuery {
     pub page: Option<i64>,
+    #[serde(alias = "perPage")]
     pub per_page: Option<i64>,
 }
 
@@ -157,9 +158,8 @@ pub async fn list_pinned(
     State(state): State<AppState>,
     Query(q): Query<PinnedQuery>,
 ) -> Result<Json<TemplatePage>, (StatusCode, String)> {
-    let page = q.page.unwrap_or(1).max(1);
-    let per_page = q.per_page.unwrap_or(20).clamp(1, 100);
-    let offset = (page - 1).saturating_mul(per_page);
+    let pagination = crate::routes::v3::utils::pagination::PageParams::new(q.page, q.per_page, 20, 100)?;
+    let (page, per_page, offset) = (pagination.page, pagination.per_page, pagination.offset);
 
     // A pin never grants access after the owner changes the ACL.
     let privileged = super::acl::is_privileged(&state.pool, Some(auth.user_id)).await;
@@ -190,7 +190,7 @@ pub async fn list_pinned(
     .await
     .or_500()?;
 
-    let total_pages = if per_page > 0 { (total + per_page - 1) / per_page } else { 0 };
+    let total_pages = pagination.total_pages(total);
 
     Ok(Json(TemplatePage { items: rows, page, per_page, total, total_pages }))
 }

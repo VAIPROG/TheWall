@@ -22,6 +22,7 @@ use crate::{
 #[derive(Debug, Deserialize)]
 pub struct AuditLogQuery {
     pub page: Option<i64>,
+    #[serde(alias = "perPage")]
     pub per_page: Option<i64>,
 }
 
@@ -32,9 +33,8 @@ pub async fn get_audit_log(
 ) -> Result<Json<AuditLogPage>, (StatusCode, String)> {
     permissions::require_moderator(&auth, &state.pool).await?;
 
-    let page = q.page.unwrap_or(1).max(1);
-    let per_page = q.per_page.unwrap_or(50).clamp(1, 100);
-    let offset = (page - 1) * per_page;
+    let pagination = crate::routes::v3::utils::pagination::PageParams::new(q.page, q.per_page, 50, 100)?;
+    let (page, per_page, offset) = (pagination.page, pagination.per_page, pagination.offset);
 
     let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM mod_audit_log")
         .fetch_one(&state.pool)
@@ -46,7 +46,7 @@ pub async fn get_audit_log(
                   a.details, a.created_at, u.username AS moderator_username
              FROM mod_audit_log a
              LEFT JOIN users u ON u.id = a.moderator_id
-            ORDER BY a.created_at DESC
+            ORDER BY a.created_at DESC, a.id DESC
             LIMIT $1 OFFSET $2"#,
     )
     .bind(per_page)
@@ -56,7 +56,7 @@ pub async fn get_audit_log(
     .or_500()?;
 
     let items = rows.into_iter().map(AuditLogEntry::from_row).collect();
-    let total_pages = if per_page > 0 { (total + per_page - 1) / per_page } else { 0 };
+    let total_pages = pagination.total_pages(total);
 
     Ok(Json(AuditLogPage { items, page, per_page, total, total_pages }))
 }

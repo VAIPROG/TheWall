@@ -621,6 +621,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuditLogPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -882,6 +884,8 @@ paths:
                     type: integer
                   total:
                     type: integer
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -2345,6 +2349,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TemplatePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -2391,6 +2397,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ClanPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /clans/new:
@@ -2916,11 +2924,12 @@ paths:
         - Clans
       summary: List clan members
       operationId: listClanMembers
+      description: Active members ordered by descending role rank, then join time and user ID.
       parameters:
         - $ref: '#/components/parameters/ClientVersionHeader'
         - $ref: '#/components/parameters/ClanIdPath'
         - $ref: '#/components/parameters/PageParam'
-        - $ref: '#/components/parameters/PerPageParam'
+        - $ref: '#/components/parameters/PerPage50Param'
       security:
         - BearerAuth: []
         - ApiKeyAuth: []
@@ -2931,6 +2940,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ClanMemberPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -3349,7 +3360,7 @@ paths:
         - $ref: '#/components/parameters/ClientVersionHeader'
         - $ref: '#/components/parameters/ClanIdPath'
         - $ref: '#/components/parameters/PageParam'
-        - $ref: '#/components/parameters/PerPageParam'
+        - $ref: '#/components/parameters/PerPage50Param'
       security:
         - BearerAuth: []
         - ApiKeyAuth: []
@@ -3360,6 +3371,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TemplatePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -3374,7 +3387,7 @@ paths:
         - $ref: '#/components/parameters/ClientVersionHeader'
         - $ref: '#/components/parameters/ClanIdPath'
         - $ref: '#/components/parameters/PageParam'
-        - $ref: '#/components/parameters/PerPageParam'
+        - $ref: '#/components/parameters/PerPage50Param'
       security:
         - BearerAuth: []
         - ApiKeyAuth: []
@@ -3385,6 +3398,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RestrictionPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -4749,6 +4764,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TemplatePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /admin/templates/backfill-documents:
@@ -4813,7 +4830,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ClientVersionHeader'
         - $ref: '#/components/parameters/PageParam'
-        - $ref: '#/components/parameters/PerPageParam'
+        - $ref: '#/components/parameters/PerPage50Param'
         - name: scope
           in: query
           schema:
@@ -4841,6 +4858,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RestrictionPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -4975,7 +4994,7 @@ paths:
         - $ref: '#/components/parameters/ClientVersionHeader'
         - $ref: '#/components/parameters/UserRefPath'
         - $ref: '#/components/parameters/PageParam'
-        - $ref: '#/components/parameters/PerPageParam'
+        - $ref: '#/components/parameters/PerPage50Param'
         - name: active
           in: query
           schema:
@@ -4994,6 +5013,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RestrictionPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -5009,8 +5030,7 @@ paths:
       description: |
         Offset-paginated list of the caller's notifications, newest first.
         Dismissed notifications are excluded. Filter by read/unread state via
-        `read`. NOTE — this endpoint's pagination parameters use snake_case
-        (`per_page`), unlike most of the V3 API.
+        `read`. Both `per_page` and `perPage` are accepted.
       parameters:
         - $ref: '#/components/parameters/ClientVersionHeader'
         - name: page
@@ -5043,6 +5063,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/NotificationPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /notifications/ack:
@@ -5511,7 +5533,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ClientVersionHeader'
         - $ref: '#/components/parameters/PageParam'
-        - $ref: '#/components/parameters/PerPageParam'
+        - $ref: '#/components/parameters/PerPage50Param'
       security:
         - BearerAuth: []
         - ApiKeyAuth: []
@@ -5522,6 +5544,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuditLogPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -6345,9 +6369,7 @@ paths:
       operationId: adminListAchievementGrants
       description: |
         Admin-only. Lists grants across all users (or one user via `user_id`),
-        newest first, with offset pagination. NOTE — this endpoint's query
-        parameters use snake_case (`user_id`, `per_page`), unlike most of the
-        V3 API.
+        newest first, with offset pagination. Both `per_page` and `perPage` are accepted.
       parameters:
         - $ref: '#/components/parameters/ClientVersionHeader'
         - name: user_id
@@ -6382,6 +6404,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/AchievementGrant'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -6724,7 +6748,7 @@ components:
     PerPageParam:
       name: perPage
       in: query
-      description: Number of items per page.
+      description: Number of items per page. The alias per_page is also accepted.
       schema:
         type: integer
         minimum: 1
@@ -6769,6 +6793,15 @@ components:
       schema:
         type: string
         format: uuid
+    PerPage50Param:
+      name: perPage
+      in: query
+      description: Number of items per page. The alias per_page is also accepted.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
     UserIdPath:
       name: userId
       in: path
@@ -7224,6 +7257,26 @@ components:
           type: integer
           nullable: true
           description: Estimated duration in minutes.
+    Pagination:
+      type: object
+      required:
+        - page
+        - perPage
+        - total
+        - totalPages
+      properties:
+        page:
+          type: integer
+          description: Current page number.
+        perPage:
+          type: integer
+          description: Number of items per page.
+        total:
+          type: integer
+          description: Total number of items.
+        totalPages:
+          type: integer
+          description: Total number of pages.
     AuditLogEntry:
       type: object
       required:
@@ -7263,30 +7316,17 @@ components:
           type: string
           format: date-time
           description: Timestamp of the action.
-    Pagination:
-      type: object
-      required:
-        - page
-        - perPage
-        - total
-        - totalPages
-      properties:
-        page:
-          type: integer
-          description: Current page number.
-        perPage:
-          type: integer
-          description: Number of items per page.
-        total:
-          type: integer
-          description: Total number of items.
-        totalPages:
-          type: integer
-          description: Total number of pages.
     AuditLogPage:
       allOf:
-        - $ref: '#/components/schemas/AuditLogEntry'
         - $ref: '#/components/schemas/Pagination'
+        - type: object
+          required:
+            - items
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/AuditLogEntry'
     ConfirmationRequest:
       type: object
       required:
@@ -8508,8 +8548,15 @@ components:
             `POST /moderation/clans/{clanId}/unlock`.
     ClanPage:
       allOf:
-        - $ref: '#/components/schemas/Clan'
         - $ref: '#/components/schemas/Pagination'
+        - type: object
+          required:
+            - items
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Clan'
     ClanCreate:
       type: object
       required:
@@ -8633,8 +8680,15 @@ components:
           description: Timestamp of the member's last activity in the clan context.
     ClanMemberPage:
       allOf:
-        - $ref: '#/components/schemas/ClanMember'
         - $ref: '#/components/schemas/Pagination'
+        - type: object
+          required:
+            - items
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/ClanMember'
     ClanMemberRoleUpdate:
       type: object
       required:
@@ -8868,8 +8922,15 @@ components:
           description: Optional evidence (URL, description of issue, etc.).
     RestrictionPage:
       allOf:
-        - $ref: '#/components/schemas/RestrictionSet'
         - $ref: '#/components/schemas/Pagination'
+        - type: object
+          required:
+            - items
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/RestrictionSet'
     ClanJoinApplication:
       type: object
       description: A member's application to join the clan when approval is required.

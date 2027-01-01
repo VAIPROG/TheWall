@@ -148,6 +148,7 @@ pub struct ClanUpdate {
 #[serde(rename_all = "camelCase")]
 pub struct ClanListQuery {
     pub page: Option<i64>,
+    #[serde(alias = "per_page")]
     pub per_page: Option<i64>,
     pub search: Option<String>,
     pub sort_by: Option<String>,

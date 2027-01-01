@@ -187,7 +187,7 @@ pub async fn effective_clan_role(
     }))
 }
 
-fn combine_roles(global: GlobalRole, actual: Option<ClanRole>) -> Option<ClanRole> {
+pub(crate) fn combine_roles(global: GlobalRole, actual: Option<ClanRole>) -> Option<ClanRole> {
     actual.max(ClanRole::from_global(global))
 }
 

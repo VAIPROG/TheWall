@@ -43,11 +43,8 @@ pub async fn get_queue(
 ) -> Result<Json<TemplatePage>, (StatusCode, String)> {
     permissions::require_moderator(&auth, &state.pool).await?;
 
-    let page = q.page.unwrap_or(1).max(1);
-    let per_page = q.per_page.unwrap_or(20).clamp(1, 100);
-    let offset = (page - 1)
-        .checked_mul(per_page)
-        .ok_or((StatusCode::BAD_REQUEST, "page too large".into()))?;
+    let pagination = crate::routes::v3::utils::pagination::PageParams::new(q.page, q.per_page, 20, 100)?;
+    let (page, per_page, offset) = (pagination.page, pagination.per_page, pagination.offset);
 
     let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM templates WHERE status = 'pending'")
         .fetch_one(&state.pool)
@@ -69,11 +66,7 @@ pub async fn get_queue(
     .await
     .or_500()?;
 
-    let total_pages = if per_page > 0 {
-        (total + per_page - 1) / per_page
-    } else {
-        0
-    };
+    let total_pages = pagination.total_pages(total);
 
     Ok(Json(TemplatePage {
         items: rows,

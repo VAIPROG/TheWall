@@ -148,6 +148,7 @@ fn build_member_view(row: MemberRow, owner_id: Option<Uuid>) -> ClanMemberView {
 #[derive(Debug, Deserialize)]
 pub struct MemberListQuery {
     pub page: Option<i64>,
+    #[serde(alias = "perPage")]
     pub per_page: Option<i64>,
 }
 
@@ -176,9 +177,8 @@ pub async fn list_members(
         return Err((StatusCode::FORBIDDEN, "clan roster is private".to_string()));
     }
 
-    let page = q.page.unwrap_or(1).max(1);
-    let per_page = q.per_page.unwrap_or(50).clamp(1, 100);
-    let offset = (page - 1) * per_page;
+    let pagination = crate::routes::v3::utils::pagination::PageParams::new(q.page, q.per_page, 50, 100)?;
+    let (page, per_page, offset) = (pagination.page, pagination.per_page, pagination.offset);
 
     let total: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM clan_memberships WHERE clan_id = $1 AND active = TRUE",
@@ -188,26 +188,29 @@ pub async fn list_members(
     .await
     .or_500()?;
 
-    // Fetch rows; we derive role_rank in Rust so we ORDER BY after mapping.
-    // Use a stable secondary key (joined_at ASC) and compute owner override.
+    // Rank before LIMIT to keep the owner and staff on the first pages.
     let rows: Vec<(Uuid, String, Option<String>, String, DateTime<Utc>)> = sqlx::query_as(
         r#"SELECT u.id, u.username, u.display_name, cm.clan_role, cm.joined_at
            FROM clan_memberships cm
            JOIN users u ON u.id = cm.user_id
            WHERE cm.clan_id = $1 AND cm.active = TRUE
-           ORDER BY cm.joined_at ASC
+           ORDER BY CASE WHEN u.id = $4 OR cm.clan_role = 'owner' THEN 3
+                         WHEN cm.clan_role = 'admin' THEN 2
+                         WHEN cm.clan_role IN ('moderator','mod') THEN 1
+                         ELSE 0 END DESC, cm.joined_at ASC, u.id ASC
            LIMIT $2 OFFSET $3"#,
     )
     .bind(clan_id)
     .bind(per_page)
     .bind(offset)
+    .bind(clan.owner_id)
     .fetch_all(&state.pool)
     .await
     .or_500()?;
 
     let owner_id = clan.owner_id;
 
-    let mut items: Vec<ClanMemberView> = rows
+    let items: Vec<ClanMemberView> = rows
         .into_iter()
         .map(|(uid, username, display_name, clan_role, joined_at)| {
             build_member_view(
@@ -217,10 +220,7 @@ pub async fn list_members(
         })
         .collect();
 
-    // Sort by role_rank DESC, joined_at ASC (stable — already sorted by joined_at from DB).
-    items.sort_by(|a, b| b.role_rank.cmp(&a.role_rank).then(a.joined_at.cmp(&b.joined_at)));
-
-    let total_pages = if per_page > 0 { (total + per_page - 1) / per_page } else { 0 };
+    let total_pages = pagination.total_pages(total);
 
     Ok(Json(ClanMemberPage { items, page, per_page, total, total_pages }))
 }

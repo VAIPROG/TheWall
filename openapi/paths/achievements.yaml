@@ -169,9 +169,7 @@ AdminAchievementsGrants:
     operationId: adminListAchievementGrants
     description: |
       Admin-only. Lists grants across all users (or one user via `user_id`),
-      newest first, with offset pagination. NOTE — this endpoint's query
-      parameters use snake_case (`user_id`, `per_page`), unlike most of the
-      V3 API.
+      newest first, with offset pagination. Both `per_page` and `perPage` are accepted.
     parameters:
       - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
       - name: user_id
@@ -206,6 +204,8 @@ AdminAchievementsGrants:
               type: array
               items:
                 $ref: "../components/schemas/achievements.yaml#/AchievementGrant"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
       "403":

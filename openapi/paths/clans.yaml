@@ -39,6 +39,8 @@ Clans:
           application/json:
             schema:
               $ref: "../components/schemas/clans.yaml#/ClanPage"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
 
@@ -147,11 +149,12 @@ ClanMembers:
     tags: [Clans]
     summary: List clan members
     operationId: listClanMembers
+    description: Active members ordered by descending role rank, then join time and user ID.
     parameters:
       - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
       - $ref: "../components/parameters/common.yaml#/ClanIdPath"
       - $ref: "../components/parameters/common.yaml#/PageParam"
-      - $ref: "../components/parameters/common.yaml#/PerPageParam"
+      - $ref: "../components/parameters/common.yaml#/PerPage50Param"
     security:
       - BearerAuth: []
       - ApiKeyAuth: []
@@ -162,6 +165,8 @@ ClanMembers:
           application/json:
             schema:
               $ref: "../components/schemas/clans.yaml#/ClanMemberPage"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
       "404":
@@ -574,7 +579,7 @@ ClanTemplates:
       - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
       - $ref: "../components/parameters/common.yaml#/ClanIdPath"
       - $ref: "../components/parameters/common.yaml#/PageParam"
-      - $ref: "../components/parameters/common.yaml#/PerPageParam"
+      - $ref: "../components/parameters/common.yaml#/PerPage50Param"
     security:
       - BearerAuth: []
       - ApiKeyAuth: []
@@ -585,6 +590,8 @@ ClanTemplates:
           application/json:
             schema:
               $ref: "../components/schemas/templates.yaml#/TemplatePage"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
       "404":
@@ -599,7 +606,7 @@ ClanRestrictions:
       - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
       - $ref: "../components/parameters/common.yaml#/ClanIdPath"
       - $ref: "../components/parameters/common.yaml#/PageParam"
-      - $ref: "../components/parameters/common.yaml#/PerPageParam"
+      - $ref: "../components/parameters/common.yaml#/PerPage50Param"
     security:
       - BearerAuth: []
       - ApiKeyAuth: []
@@ -610,6 +617,8 @@ ClanRestrictions:
           application/json:
             schema:
               $ref: "../components/schemas/restrictions.yaml#/RestrictionPage"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
       "403":

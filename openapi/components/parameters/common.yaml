@@ -101,12 +101,22 @@ PageParam:
 PerPageParam:
   name: perPage
   in: query
-  description: Number of items per page.
+  description: Number of items per page. The alias per_page is also accepted.
   schema:
     type: integer
     minimum: 1
     maximum: 100
     default: 20
+
+PerPage50Param:
+  name: perPage
+  in: query
+  description: Number of items per page. The alias per_page is also accepted.
+  schema:
+    type: integer
+    minimum: 1
+    maximum: 100
+    default: 50
 
 OAuthProviderPath:
   name: provider

@@ -13,7 +13,7 @@ Restrictions:
     parameters:
       - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
       - $ref: "../components/parameters/common.yaml#/PageParam"
-      - $ref: "../components/parameters/common.yaml#/PerPageParam"
+      - $ref: "../components/parameters/common.yaml#/PerPage50Param"
       - name: scope
         in: query
         schema:
@@ -39,6 +39,8 @@ Restrictions:
           application/json:
             schema:
               $ref: "../components/schemas/restrictions.yaml#/RestrictionPage"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
       "403":
@@ -170,7 +172,7 @@ UserRestrictions:
       - $ref: "../components/parameters/common.yaml#/ClientVersionHeader"
       - $ref: "../components/parameters/common.yaml#/UserRefPath"
       - $ref: "../components/parameters/common.yaml#/PageParam"
-      - $ref: "../components/parameters/common.yaml#/PerPageParam"
+      - $ref: "../components/parameters/common.yaml#/PerPage50Param"
       - name: active
         in: query
         schema:
@@ -189,6 +191,8 @@ UserRestrictions:
           application/json:
             schema:
               $ref: "../components/schemas/restrictions.yaml#/RestrictionPage"
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
       "403":

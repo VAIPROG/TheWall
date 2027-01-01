@@ -54,6 +54,8 @@ AdminUsers:
                 page: { type: integer }
                 limit: { type: integer }
                 total: { type: integer }
+      "400":
+        $ref: "../components/responses/common.yaml#/BadRequest"
       "401":
         $ref: "../components/responses/common.yaml#/Unauthorized"
       "403":

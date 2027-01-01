@@ -18,7 +18,7 @@ use crate::{
     routes::v3::utils::permissions::global_role_of,
 };
 
-use super::build_clan_view;
+use super::build_clan_views;
 
 pub async fn list_clans(
     auth: AuthUser,
@@ -26,9 +26,8 @@ pub async fn list_clans(
     Query(q): Query<ClanListQuery>,
 ) -> Result<Json<ClanPage>, (StatusCode, String)> {
     // ── pagination bounds ─────────────────────────────────────────────────────
-    let page = q.page.unwrap_or(1).max(1);
-    let per_page = q.per_page.unwrap_or(20).clamp(1, 100);
-    let offset = (page - 1) * per_page;
+    let pagination = crate::routes::v3::utils::pagination::PageParams::new(q.page, q.per_page, 20, 100)?;
+    let (page, per_page, offset) = (pagination.page, pagination.per_page, pagination.offset);
 
     // ── visibility: global mod+ sees non-discoverable too ────────────────────
     let caller_role = global_role_of(&state.pool, auth.user_id)
@@ -47,7 +46,7 @@ pub async fn list_clans(
             "(SELECT COUNT(*) FROM clan_memberships cm WHERE cm.clan_id = c.id AND cm.active = TRUE) {}",
             order_dir
         ),
-        Some("activity") => "c.updated_at DESC".to_string(),
+        Some("activity") => format!("c.updated_at {}", order_dir),
         _ => format!("c.created_at {}", order_dir),
     };
 
@@ -74,7 +73,7 @@ pub async fn list_clans(
                FROM clans c
                WHERE ($1 OR c.discoverable = TRUE)
                  AND c.name ILIKE $2
-               ORDER BY {order_clause}
+               ORDER BY {order_clause}, c.id ASC
                LIMIT $3 OFFSET $4"#
         ))
         .bind(see_all)
@@ -104,7 +103,7 @@ pub async fn list_clans(
                       c.owner_verified, c.owner_verified_via, c.owner_verified_at
                FROM clans c
                WHERE ($1 OR c.discoverable = TRUE)
-               ORDER BY {order_clause}
+               ORDER BY {order_clause}, c.id ASC
                LIMIT $2 OFFSET $3"#
         ))
         .bind(see_all)
@@ -118,13 +117,8 @@ pub async fn list_clans(
     };
 
     // ── build views ───────────────────────────────────────────────────────────
-    let mut items = Vec::with_capacity(rows.len());
-    for row in rows {
-        let view = build_clan_view(&state.pool, Some(auth.user_id), row).await?;
-        items.push(view);
-    }
-
-    let total_pages = if per_page > 0 { (total + per_page - 1) / per_page } else { 0 };
+    let items = build_clan_views(&state.pool, Some(auth.user_id), rows).await?;
+    let total_pages = pagination.total_pages(total);
 
     Ok(Json(ClanPage {
         items,
