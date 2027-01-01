@@ -11,7 +11,7 @@
  * data URL that routinely runs into several MB, well past the ~5 MB
  * localStorage ceiling.
  *
- * Saves are debounced and fire off the `wd:overlay-changed` event that the
+ * Changes are tracked through the `wd:overlay-changed` event that the
  * overlay mutators emit; an empty overlay deletes the saved record so a
  * cleared canvas stays cleared after reload.
  */
@@ -33,8 +33,16 @@ function db(): Promise<IDBDatabase> {
     req.onupgradeneeded = () => {
       if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE);
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const connection = req.result;
+      connection.onversionchange = () => {
+        connection.close();
+        dbPromise = null;
+      };
+      connection.onclose = () => { dbPromise = null; };
+      resolve(connection);
+    };
+    req.onerror = () => { dbPromise = null; reject(req.error); };
   });
   return dbPromise;
 }
@@ -43,9 +51,11 @@ function tx<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest)
   return db().then(
     (d) =>
       new Promise<T>((resolve, reject) => {
-        const r = run(d.transaction(STORE, mode).objectStore(STORE));
-        r.onsuccess = () => resolve(r.result as T);
-        r.onerror = () => reject(r.error);
+        const transaction = d.transaction(STORE, mode);
+        const r = run(transaction.objectStore(STORE));
+        // A successful request can still be rolled back at commit.
+        transaction.oncomplete = () => resolve(r.result as T);
+        transaction.onabort = () => reject(transaction.error ?? new Error("overlay transaction aborted"));
       }),
   );
 }
@@ -55,32 +65,36 @@ const idbSet = (key: string, val: unknown) => tx<unknown>("readwrite", (s) => s.
 const idbDel = (key: string) => tx<unknown>("readwrite", (s) => s.delete(key));
 
 let saveTimer: number | null = null;
+let lastSource = "";
+
+function flushPending(): void {
+  if (saveTimer !== null) void flushOverlaySave();
+}
+
 function scheduleSave(): void {
   if (saveTimer !== null) clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(async () => {
-    saveTimer = null;
-    try {
-      if (!overlayData.src) {
-        await idbDel(KEY);
-        log.info("OVERLAY_PERSIST", "no overlay — cleared saved state");
-        return;
-      }
-      await idbSet(KEY, exportToWallDevJson({}));
-      log.ok("OVERLAY_PERSIST", "saved current overlay");
-    } catch (e) {
-      log.warn("OVERLAY_PERSIST", `save failed: ${errMsg(e)}`);
-    }
-  }, SAVE_DEBOUNCE_MS);
+  saveTimer = window.setTimeout(flushPending, SAVE_DEBOUNCE_MS);
+  // Coalesce the synchronous image, position and animation setters. Only
+  // debounce subsequent edits such as dragging the same template.
+  const source = overlayData.srcOrig || overlayData.src;
+  if (source !== lastSource) {
+    lastSource = source;
+    queueMicrotask(flushPending);
+  }
 }
 
 /** Start listening for overlay changes and persisting them. */
 export function wireOverlayPersistence(): void {
   document.addEventListener("wd:overlay-changed", scheduleSave);
+  window.addEventListener("pagehide", flushPending);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) flushPending();
+  });
   log.ok("OVERLAY_PERSIST", "wired");
 }
 
 /** Persist immediately (skip the debounce). Used before a teleport reload so
- *  the current overlay is guaranteed on disk when the page comes back. */
+ *  the caller waits for the transaction to finish before navigating. */
 export async function flushOverlaySave(): Promise<void> {
   if (saveTimer !== null) {
     clearTimeout(saveTimer);
@@ -98,7 +112,7 @@ export async function flushOverlaySave(): Promise<void> {
 export async function restoreLastOverlay(): Promise<boolean> {
   try {
     const saved = await idbGet<any>(KEY);
-    if (!saved?.template?.image_data_url) return false;
+    if (overlayData.src || !saved?.template?.image_data_url) return false;
     await applyWallDevExport(saved);
     log.ok("OVERLAY_PERSIST", `restored overlay @ (${saved.template.x},${saved.template.y})`);
     return true;
@@ -110,6 +124,8 @@ export async function restoreLastOverlay(): Promise<boolean> {
 
 /** Forget the saved overlay (used by the Clear button). */
 export async function clearPersistedOverlay(): Promise<void> {
+  if (saveTimer !== null) clearTimeout(saveTimer);
+  saveTimer = null;
   try {
     await idbDel(KEY);
   } catch (e) {
