@@ -6916,13 +6916,8 @@ components:
             role:
               type: string
               description: User role.
-    ErrorResponse:
+    StructuredError:
       type: object
-      description: |
-        Structured error envelope returned by every 4xx/5xx response. The body is
-        always a single `error` object carrying a machine-readable `code`, a
-        human-readable `message`, and a `traceId` that can be quoted in support
-        requests to correlate the failure with server logs.
       required:
         - error
       properties:
@@ -6956,6 +6951,32 @@ components:
               nullable: true
               description: Additional error details.
               example: null
+    CompatibilityError:
+      type: object
+      required:
+        - error
+        - code
+        - message
+        - traceId
+      properties:
+        error:
+          type: string
+          description: Original error identifier or message for legacy clients.
+        code:
+          type: string
+        message:
+          type: string
+        traceId:
+          type: string
+          format: uuid
+    ErrorResponse:
+      description: |
+        Most failures carry a nested error. Older account restriction and merge
+        responses retain a string error and expose code, message and traceId at
+        the top level. Quote the traceId when contacting support.
+      oneOf:
+        - $ref: '#/components/schemas/StructuredError'
+        - $ref: '#/components/schemas/CompatibilityError'
     OAuthIntent:
       type: string
       enum:
@@ -11308,79 +11329,12 @@ components:
             - connected
             - disconnected
           description: Database connectivity as observed by the probe.
-  responses:
-    BadRequest:
-      description: Invalid request
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-    Unauthorized:
-      description: Authentication required
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-    TooManyRequests:
-      description: Rate limit exceeded
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-      headers:
-        X-RateLimit-Limit:
-          $ref: '#/components/headers/X-RateLimit-Limit'
-        X-RateLimit-Remaining:
-          $ref: '#/components/headers/X-RateLimit-Remaining'
-        X-RateLimit-Reset:
-          $ref: '#/components/headers/X-RateLimit-Reset'
-    NotFound:
-      description: Resource not found
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-    Conflict:
-      description: Resource conflict
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-    Forbidden:
-      description: Insufficient permissions
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-    UnprocessableEntity:
-      description: Semantically incorrect request
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-    Locked:
-      description: A field is locked by global moderation and cannot be modified by clan-level roles.
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-          example:
-            error:
-              code: FIELD_LOCKED
-              message: One or more fields are locked by global moderation and cannot be changed by clan-level roles.
-              details: null
-    PayloadTooLarge:
-      description: Payload too large
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-          example:
-            error:
-              code: PAYLOAD_TOO_LARGE
-              message: The request payload exceeds the maximum allowed size.
-              details: null
   headers:
+    X-Trace-Id:
+      description: Server-generated identifier for this error. Matches the traceId in the JSON response.
+      schema:
+        type: string
+        format: uuid
     X-RateLimit-Limit:
       description: Maximum number of requests allowed in the rate limit window.
       schema:
@@ -11393,3 +11347,101 @@ components:
       description: Unix timestamp (seconds) when the rate limit window resets.
       schema:
         type: integer
+  responses:
+    BadRequest:
+      description: Invalid request
+      headers:
+        X-Trace-Id:
+          $ref: '#/components/headers/X-Trace-Id'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Authentication required
+      headers:
+        X-Trace-Id:
+          $ref: '#/components/headers/X-Trace-Id'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    TooManyRequests:
+      description: Rate limit exceeded
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+      headers:
+        X-Trace-Id:
+          $ref: '#/components/headers/X-Trace-Id'
+        X-RateLimit-Limit:
+          $ref: '#/components/headers/X-RateLimit-Limit'
+        X-RateLimit-Remaining:
+          $ref: '#/components/headers/X-RateLimit-Remaining'
+        X-RateLimit-Reset:
+          $ref: '#/components/headers/X-RateLimit-Reset'
+    NotFound:
+      description: Resource not found
+      headers:
+        X-Trace-Id:
+          $ref: '#/components/headers/X-Trace-Id'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: Resource conflict
+      headers:
+        X-Trace-Id:
+          $ref: '#/components/headers/X-Trace-Id'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: Insufficient permissions
+      headers:
+        X-Trace-Id:
+          $ref: '#/components/headers/X-Trace-Id'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnprocessableEntity:
+      description: Semantically incorrect request
+      headers:
+        X-Trace-Id:
+          $ref: '#/components/headers/X-Trace-Id'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Locked:
+      description: A field is locked by global moderation and cannot be modified by clan-level roles.
+      headers:
+        X-Trace-Id:
+          $ref: '#/components/headers/X-Trace-Id'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: FIELD_LOCKED
+              message: One or more fields are locked by global moderation and cannot be changed by clan-level roles.
+              details: null
+    PayloadTooLarge:
+      description: Payload too large
+      headers:
+        X-Trace-Id:
+          $ref: '#/components/headers/X-Trace-Id'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: PAYLOAD_TOO_LARGE
+              message: The request payload exceeds the maximum allowed size.
+              details: null

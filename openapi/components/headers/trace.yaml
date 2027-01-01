@@ -1,0 +1,5 @@
+X-Trace-Id:
+  description: Server-generated identifier for this error. Matches the traceId in the JSON response.
+  schema:
+    type: string
+    format: uuid

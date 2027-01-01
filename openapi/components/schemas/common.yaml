@@ -1,10 +1,29 @@
 ErrorResponse:
-  type: object
   description: |
-    Structured error envelope returned by every 4xx/5xx response. The body is
-    always a single `error` object carrying a machine-readable `code`, a
-    human-readable `message`, and a `traceId` that can be quoted in support
-    requests to correlate the failure with server logs.
+    Most failures carry a nested error. Older account restriction and merge
+    responses retain a string error and expose code, message and traceId at
+    the top level. Quote the traceId when contacting support.
+  oneOf:
+    - $ref: "#/StructuredError"
+    - $ref: "#/CompatibilityError"
+
+CompatibilityError:
+  type: object
+  required: [error, code, message, traceId]
+  properties:
+    error:
+      type: string
+      description: Original error identifier or message for legacy clients.
+    code:
+      type: string
+    message:
+      type: string
+    traceId:
+      type: string
+      format: uuid
+
+StructuredError:
+  type: object
   required:
     - error
   properties:

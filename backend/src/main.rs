@@ -998,7 +998,8 @@ async fn main() {
 
     let app = Router::new()
         .merge(legacy_api)
-        .merge(v3_api);
+        .merge(v3_api)
+        .fallback(error_envelope::missing_route);
 
     let addr = format!("0.0.0.0:{}", state.config.port);
     let listener = tokio::net::TcpListener::bind(&addr)

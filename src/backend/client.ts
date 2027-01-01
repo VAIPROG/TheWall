@@ -28,7 +28,42 @@ function buildError(
   if (extras.status !== undefined) err.status = extras.status;
   if (extras.path !== undefined) err.path = extras.path;
   if (extras.backendId !== undefined) err.backendId = extras.backendId;
+  if (extras.code) err.code = extras.code;
+  if (extras.traceId) err.traceId = extras.traceId;
+  if (extras.retryAfter) err.retryAfter = extras.retryAfter;
   return err;
+}
+
+const traceId = (value: unknown) =>
+  typeof value === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value) ? value : undefined;
+
+/** Accept the V3 envelope, flat compatibility errors and old text responses.
+ * Never include query credentials, proxy HTML or raw server failures in logs. */
+async function responseError(r: Response, path: string, backendId: string): Promise<BackendError> {
+  let detail = "";
+  let code: string | undefined;
+  let trace = traceId(r.headers.get("x-trace-id"));
+  try {
+    const text = await r.text();
+    if (text.trimStart().startsWith("{")) {
+      const data = JSON.parse(text);
+      const error = data.error && typeof data.error === "object" ? data.error : data;
+      trace ??= traceId(error.traceId) ?? traceId(data.traceId);
+      const candidate = error.code ?? (r.status < 500 ? data.error : undefined);
+      if (typeof candidate === "string" && /^[a-z][a-z0-9_-]{0,63}$/i.test(candidate)) code = candidate;
+      const message = error.message ?? data.error;
+      if (typeof message === "string") detail = message;
+    } else if (!text.trimStart().startsWith("<") && !r.headers.get("content-type")?.includes("html")) {
+      detail = text;
+    }
+  } catch { /* A broken response still has an HTTP status. */ }
+  if (r.status >= 500) detail = "internal error";
+  detail = detail.trim().slice(0, 500);
+  const suffix = trace ? ` (ref: ${trace})` : "";
+  return buildError(`${path} -> ${r.status}${detail ? `: ${detail}` : ""}${suffix}`, {
+    status: r.status, path, backendId, code, traceId: trace,
+    retryAfter: r.headers.get("retry-after") ?? undefined,
+  });
 }
 
 export class BackendClient {
@@ -157,6 +192,7 @@ export class BackendClient {
       headers.Authorization = `Bearer ${this.backend.token}`;
     }
 
+    const errorPath = init.path.split(/[?#]/, 1)[0];
     const url = (next.root ? this.rootUrl : this.url) + next.path;
     const body =
       next.body === undefined
@@ -193,9 +229,9 @@ export class BackendClient {
       }
       const err = buildError(isAbort ? "ERR_TIMEOUT" : (e?.message || String(e)), {
         backendId: this.id,
-        path: init.path,
+        path: errorPath,
       });
-      throw await this.applyErrorInterceptors(err, init.path);
+      throw await this.applyErrorInterceptors(err, errorPath);
     } finally {
       clearTimeout(timer);
       next.signal?.removeEventListener("abort", cancel);
@@ -211,17 +247,8 @@ export class BackendClient {
     }
 
     if (!r.ok) {
-      let detail = "";
-      try {
-        const t = await r.text();
-        if (t) detail = t.slice(0, 200);
-      } catch {}
-      const err = buildError(`${init.path} -> ${r.status}${detail ? `: ${detail}` : ""}`, {
-        status: r.status,
-        path: init.path,
-        backendId: this.id,
-      });
-      throw await this.applyErrorInterceptors(err, init.path);
+      const err = await responseError(r, errorPath, this.id);
+      throw await this.applyErrorInterceptors(err, errorPath);
     }
 
     let data: T;

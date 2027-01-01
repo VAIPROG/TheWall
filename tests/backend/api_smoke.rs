@@ -98,3 +98,26 @@ fn sites_expose_login_capabilities_without_auth() {
         assert_eq!(site["login_supported"], enabled);
     }
 }
+
+#[test]
+#[ignore = "needs a running backend (see module docs)"]
+fn v3_error_envelopes_and_method_headers() {
+    let client = client();
+    for (req, status, code) in [
+        (client.get(format!("{}/api/v3/nonexistent-route", base())), 404, "not_found"),
+        (client.post(format!("{}/api/v3/health", base())), 405, "method_not_allowed"),
+        (client.get(format!("{}/api/v3/moderation/queue", base())), 401, "unauthorized"),
+    ] {
+        let response = req.send().unwrap();
+        assert_eq!(response.status(), status);
+        if status == 405 {
+            assert!(response.headers()["allow"].to_str().unwrap().contains("GET"));
+        }
+        let trace = response.headers()["x-trace-id"].to_str().unwrap().to_owned();
+        assert!(uuid::Uuid::parse_str(&trace).is_ok());
+        let body: serde_json::Value = response.json().unwrap();
+        assert_eq!(body["error"]["code"], code);
+        assert_eq!(body["error"]["traceId"], trace);
+        assert!(!body["error"]["message"].as_str().unwrap().is_empty());
+    }
+}

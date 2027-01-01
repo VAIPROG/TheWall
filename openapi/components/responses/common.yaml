@@ -1,5 +1,8 @@
 BadRequest:
   description: Invalid request
+  headers:
+    X-Trace-Id:
+      $ref: "../headers/trace.yaml#/X-Trace-Id"
   content:
     application/json:
       schema:
@@ -7,6 +10,9 @@ BadRequest:
 
 Unauthorized:
   description: Authentication required
+  headers:
+    X-Trace-Id:
+      $ref: "../headers/trace.yaml#/X-Trace-Id"
   content:
     application/json:
       schema:
@@ -14,6 +20,9 @@ Unauthorized:
 
 Forbidden:
   description: Insufficient permissions
+  headers:
+    X-Trace-Id:
+      $ref: "../headers/trace.yaml#/X-Trace-Id"
   content:
     application/json:
       schema:
@@ -21,6 +30,9 @@ Forbidden:
 
 NotFound:
   description: Resource not found
+  headers:
+    X-Trace-Id:
+      $ref: "../headers/trace.yaml#/X-Trace-Id"
   content:
     application/json:
       schema:
@@ -28,6 +40,9 @@ NotFound:
 
 Gone:
   description: Endpoint removed
+  headers:
+    X-Trace-Id:
+      $ref: "../headers/trace.yaml#/X-Trace-Id"
   example:
     error:
       code: "ENDPOINT_REMOVED"
@@ -39,6 +54,9 @@ Gone:
 
 Conflict:
   description: Resource conflict
+  headers:
+    X-Trace-Id:
+      $ref: "../headers/trace.yaml#/X-Trace-Id"
   content:
     application/json:
       schema:
@@ -46,6 +64,9 @@ Conflict:
 
 UnprocessableEntity:
   description: Semantically incorrect request
+  headers:
+    X-Trace-Id:
+      $ref: "../headers/trace.yaml#/X-Trace-Id"
   content:
     application/json:
       schema:
@@ -53,6 +74,9 @@ UnprocessableEntity:
 
 PayloadTooLarge:
   description: Payload too large
+  headers:
+    X-Trace-Id:
+      $ref: "../headers/trace.yaml#/X-Trace-Id"
   content:
     application/json:
       schema:
@@ -70,6 +94,8 @@ TooManyRequests:
       schema:
         $ref: "../schemas/common.yaml#/ErrorResponse"
   headers:
+    X-Trace-Id:
+      $ref: "../headers/trace.yaml#/X-Trace-Id"
     X-RateLimit-Limit:
       $ref: "../headers/rate-limit.yaml#/X-RateLimit-Limit"
     X-RateLimit-Remaining:
@@ -79,6 +105,9 @@ TooManyRequests:
 
 Locked:
   description: A field is locked by global moderation and cannot be modified by clan-level roles.
+  headers:
+    X-Trace-Id:
+      $ref: "../headers/trace.yaml#/X-Trace-Id"
   content:
     application/json:
       schema:

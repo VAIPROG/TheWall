@@ -102,6 +102,8 @@ export class BatchLogger {
     this.push("error", be.message, {
       ...context,
       status: be.status,
+      code: be.code,
+      traceId: be.traceId,
       path: be.path,
       backendId: be.backendId,
     });

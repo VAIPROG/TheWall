@@ -340,6 +340,9 @@ export interface BackendRequestInit {
 }
 
 export interface BackendError extends Error {
+  code?: string;
+  traceId?: string;
+  retryAfter?: string;
   status?: number;
   path?: string;
   backendId?: string;

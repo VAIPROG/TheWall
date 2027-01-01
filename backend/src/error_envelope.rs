@@ -9,31 +9,20 @@
 //!              "traceId": "b1f0…" } }
 //! ```
 //!
-//! Design notes:
-//!   * Only `text/plain` 4xx/5xx responses are touched. Responses that already
-//!     carry a JSON body (e.g. the legacy deprecation 410/403 notices) pass
-//!     through unchanged, so we never double-wrap.
-//!   * 2xx/3xx are never touched.
-//!   * `code` is a machine-readable category clients switch on — keep the
-//!     strings stable.
-//!   * A masked 500 from [`crate::http_error`] already embeds a trace id as
-//!     `internal error (ref: <uuid>)`; we reuse it so the server log line and
-//!     the client response share one id. Any other error gets a fresh id, also
-//!     surfaced in the `X-Trace-Id` header for support tickets.
-//!   * 5xx bodies are never echoed verbatim (they may carry internal detail);
-//!     the client always sees a generic `internal error` plus the trace id.
+//! V3 also normalizes empty errors and masks JSON server errors. Existing
+//! JSON client errors keep their fields. V1/V2 JSON remains unchanged.
 
 use axum::{
     body::Body,
     extract::Request,
-    http::{header, HeaderValue, StatusCode},
+    http::{HeaderValue, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
 use serde_json::json;
 
 /// Cap on how much of an error body we buffer before rewriting. Error strings
-/// are tiny; anything larger is not one of ours — pass it straight through.
+/// are tiny. Use a safe fallback on overflow or a broken stream.
 const MAX_ERROR_BODY: usize = 64 * 1024;
 
 /// Stable, machine-readable code for a status. Clients switch on these, so do
@@ -66,13 +55,13 @@ fn error_code(status: StatusCode) -> &'static str {
 /// minted; for 5xx the raw text is suppressed (`internal error`) so internal
 /// detail never leaks, while 4xx keep their human-readable message.
 fn message_and_trace(text: &str, status: StatusCode) -> (String, String) {
-    if let Some(idx) = text.find("(ref: ") {
-        let rest = &text[idx + "(ref: ".len()..];
-        if let Some(end) = rest.find(')') {
-            let id = rest[..end].to_string();
-            let msg = text[..idx].trim();
-            let msg = if msg.is_empty() { "internal error" } else { msg };
-            return (msg.to_string(), id);
+    if status == StatusCode::INTERNAL_SERVER_ERROR {
+        if let Some(id) = text
+            .strip_prefix("internal error (ref: ")
+            .and_then(|s| s.strip_suffix(')'))
+            .and_then(|s| uuid::Uuid::parse_str(s).ok())
+        {
+            return ("internal error".into(), id.to_string());
         }
     }
 
@@ -88,63 +77,97 @@ fn message_and_trace(text: &str, status: StatusCode) -> (String, String) {
     }
 }
 
-/// Outermost middleware: convert plain-text error responses to the JSON
-/// envelope. Applied once to the merged app router.
 pub async fn error_envelope_middleware(request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let v3 = path == "/api/v3" || path.starts_with("/api/v3/");
     let response = next.run(request).await;
-    let status = response.status();
+    normalize(response, v3).await
+}
 
-    if !(status.is_client_error() || status.is_server_error()) {
+pub async fn missing_route(uri: axum::http::Uri) -> Response {
+    let v3 = uri.path() == "/api/v3" || uri.path().starts_with("/api/v3/");
+    normalize(StatusCode::NOT_FOUND.into_response(), v3).await
+}
+
+async fn normalize(response: Response, v3: bool) -> Response {
+    let status = response.status();
+    if !status.is_client_error() && !status.is_server_error() {
         return response;
     }
-
-    // Only rewrite our own plain-text error bodies; leave existing JSON alone.
-    let is_text_plain = response
+    let mime = response
         .headers()
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .map(|ct| ct.starts_with("text/plain"))
-        .unwrap_or(false);
-    if !is_text_plain {
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim();
+    let json_body = mime.eq_ignore_ascii_case("application/json");
+    if !mime.eq_ignore_ascii_case("text/plain")
+        && !(v3 && (mime.is_empty() || json_body || status.is_server_error()))
+    {
         return response;
     }
 
     let (mut parts, body) = response.into_parts();
-    let bytes = match axum::body::to_bytes(body, MAX_ERROR_BODY).await {
-        Ok(b) => b,
-        // Oversized/broken error body — return a minimal masked error rather
-        // than panicking or leaking.
-        Err(_) => {
-            let id = uuid::Uuid::new_v4().to_string();
-            return (
-                status,
-                axum::Json(json!({
-                    "error": { "code": error_code(status), "message": "internal error", "traceId": id }
-                })),
-            )
-                .into_response();
-        }
+    let bytes = axum::body::to_bytes(body, MAX_ERROR_BODY)
+        .await
+        .unwrap_or_default();
+    let raw = String::from_utf8_lossy(&bytes);
+    let fallback = status.canonical_reason().unwrap_or("request failed");
+    let text = if raw.trim().is_empty() {
+        fallback
+    } else {
+        raw.as_ref()
     };
-
-    let text = String::from_utf8_lossy(&bytes);
-    let (message, trace_id) = message_and_trace(&text, status);
-
-    let envelope = json!({
-        "error": {
-            "code": error_code(status),
-            "message": message,
-            "traceId": trace_id,
+    let (message, trace_id) = message_and_trace(text, status);
+    let code = error_code(status);
+    let mut envelope = json!({"error":{"code":code,"message":message,"traceId":trace_id}});
+    if json_body && status.is_client_error() {
+        if let Ok(serde_json::Value::Object(mut obj)) = serde_json::from_slice(&bytes) {
+            if let Some(serde_json::Value::Object(error)) = obj.get_mut("error") {
+                error.entry("code").or_insert(json!(code));
+                error.entry("message").or_insert(json!(fallback));
+                error.insert("traceId".into(), json!(trace_id));
+            } else {
+                // Existing callers compare error directly with a string, e.g.
+                // MERGE_SITE_CONFLICT. Keep it and any endpoint-specific data.
+                let legacy = obj
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(code)
+                    .to_owned();
+                let symbolic = !legacy.is_empty()
+                    && legacy
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_');
+                obj.entry("code")
+                    .or_insert(json!(if symbolic { legacy.as_str() } else { code }));
+                obj.entry("message").or_insert(json!(legacy));
+                obj.insert("traceId".into(), json!(trace_id));
+            }
+            envelope = serde_json::Value::Object(obj);
+        } else {
+            envelope["error"]["message"] = json!(fallback);
         }
-    });
-    let new_body = serde_json::to_vec(&envelope)
-        .unwrap_or_else(|_| br#"{"error":{"code":"internal","message":"internal error"}}"#.to_vec());
+    }
+    tracing::debug!(%trace_id, %status, "HTTP request failed");
+    let new_body = envelope.to_string();
+    parts.headers.remove(header::CONTENT_ENCODING);
+    parts.headers.remove(header::ETAG);
+    parts.headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
 
     // Preserve any headers already set (Deprecation/Sunset from the legacy
     // middleware, etc.); just swap the body representation and add the trace id.
     parts.headers.remove(header::CONTENT_LENGTH);
-    parts
-        .headers
-        .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    parts.headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
     if let Ok(hv) = HeaderValue::from_str(&trace_id) {
         parts.headers.insert("x-trace-id", hv);
     }
@@ -183,8 +206,60 @@ mod tests {
 
     #[test]
     fn server_error_without_ref_is_suppressed() {
-        let (msg, _id) =
-            message_and_trace("connection refused to db", StatusCode::INTERNAL_SERVER_ERROR);
+        let (msg, _id) = message_and_trace(
+            "connection refused to db",
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
         assert_eq!(msg, "internal error");
+    }
+
+    #[tokio::test]
+    async fn v3_masks_json_and_preserves_retry_headers() {
+        let mut r = (
+            StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(json!({"error":"db detail (ref: fake)"})),
+        )
+            .into_response();
+        r.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("30"));
+        let r = normalize(r, true).await;
+        assert_eq!(r.headers()[header::RETRY_AFTER], "30");
+        let trace = r.headers()["x-trace-id"].clone();
+        let body = axum::body::to_bytes(r.into_body(), 2048).await.unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(data["error"]["message"], "internal error");
+        assert_eq!(data["error"]["traceId"], trace.to_str().unwrap());
+        assert_eq!(data["error"]["code"], "unavailable");
+    }
+
+    #[tokio::test]
+    async fn v3_keeps_legacy_client_fields_and_masks_oversize() {
+        let r = (
+            StatusCode::CONFLICT,
+            axum::Json(json!({"error":"MERGE_SITE_CONFLICT","conflicting_sources":["site"]})),
+        )
+            .into_response();
+        let r = normalize(r, true).await;
+        let data: serde_json::Value =
+            serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 2048).await.unwrap())
+                .unwrap();
+        assert_eq!(data["code"], "MERGE_SITE_CONFLICT");
+        assert_eq!(data["error"], data["code"]);
+        assert_eq!(data["conflicting_sources"][0], "site");
+        let r = normalize(
+            (StatusCode::BAD_REQUEST, "a".repeat(MAX_ERROR_BODY + 1)).into_response(),
+            true,
+        )
+        .await;
+        assert!(r.headers().contains_key("x-trace-id"));
+        let body = axum::body::to_bytes(r.into_body(), 2048).await.unwrap();
+        assert!(body.len() < 512);
+    }
+
+    #[test]
+    fn arbitrary_ref_does_not_override_trace_or_expose_server_details() {
+        let (msg, id) = message_and_trace("secret (ref: fake)", StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(msg, "internal error");
+        assert!(uuid::Uuid::parse_str(&id).is_ok());
     }
 }
